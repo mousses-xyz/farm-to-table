@@ -521,6 +521,7 @@ function renderItem(item) {
     const quantity = itemQuantity(item);
     quantityValue.textContent = String(quantity);
     setStepperIcon(decrease, quantity <= 1 ? "trash" : "minus");
+    setStepperIcon(increase, "plus");
     decrease.classList.toggle("is-trash", quantity <= 1);
     decrease.setAttribute(
       "aria-label",
