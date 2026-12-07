@@ -26,6 +26,8 @@ add them to the shopping list.
   than one product comes back, the item shows a **Compare** button with a
   side-by-side table of brands/products sorted by price per unit (lowest
   first). Everything in that table comes directly from the Safeway search.
+- Product images open a full-size preview; clicking anywhere on the preview
+  closes it.
 - Caches every result in `data/cache.duckdb` with a `cached_at` timestamp plus
   the structured size, unit-price, and comparison fields.
 - Sorts by store location first, then ingredient name.

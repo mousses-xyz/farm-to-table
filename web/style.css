@@ -385,6 +385,18 @@ textarea {
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 10px;
+  cursor: zoom-in;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.item-image:hover {
+  transform: scale(1.05);
+  border-color: #cfdec8;
+}
+
+.item-image:focus-visible {
+  outline: 2px solid rgba(47, 93, 58, 0.35);
+  outline-offset: 2px;
 }
 
 .item-content {
@@ -832,6 +844,51 @@ textarea {
   font-variant-numeric: tabular-nums;
   font-weight: 750;
   white-space: nowrap;
+}
+
+/* Full-size product image preview */
+.image-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(0.75rem, 4vw, 2.5rem);
+  background: rgba(15, 22, 14, 0.88);
+  cursor: zoom-out;
+  animation: fadeIn 0.15s ease;
+}
+
+.image-overlay:focus {
+  outline: none;
+}
+
+.image-preview {
+  width: auto;
+  height: auto;
+  max-width: min(94vw, 1300px);
+  max-height: 88vh;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 14px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+  cursor: zoom-out;
+  animation: scaleIn 0.15s ease;
+}
+
+.image-preview-hint {
+  position: absolute;
+  bottom: clamp(0.75rem, 3vw, 1.4rem);
+  left: 50%;
+  margin: 0;
+  padding: 0.35rem 0.8rem;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 999px;
+  font-size: 0.78rem;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 @keyframes fadeIn {

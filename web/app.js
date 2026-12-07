@@ -24,6 +24,8 @@ const els = {
   compareSubtitle: document.getElementById("compare-subtitle"),
   compareBody: document.getElementById("compare-body"),
   compareClose: document.getElementById("compare-close"),
+  imageOverlay: document.getElementById("image-overlay"),
+  imagePreview: document.getElementById("image-preview"),
   tabShopping: document.getElementById("tab-shopping"),
   tabRecipes: document.getElementById("tab-recipes"),
   shoppingPanel: document.getElementById("shopping-panel"),
@@ -564,6 +566,21 @@ function closeCompare() {
   els.compareBody.replaceChildren();
 }
 
+function openImagePreview(src, alt) {
+  if (!src) return;
+  els.imagePreview.src = src;
+  els.imagePreview.alt = alt || "Product image";
+  els.imageOverlay.hidden = false;
+  els.imageOverlay.focus();
+}
+
+function closeImagePreview() {
+  if (els.imageOverlay.hidden) return;
+  els.imageOverlay.hidden = true;
+  els.imagePreview.removeAttribute("src");
+  els.imagePreview.alt = "";
+}
+
 function renderItem(item) {
   const article = text("article", "item");
   if (item.checked) article.classList.add("checked");
@@ -588,13 +605,29 @@ function renderItem(item) {
   label.append(checkbox, text("span", "checkmark"));
 
   if (item.image_url) {
+    const imageLabel = item.product_name || item.ingredient;
     const image = document.createElement("img");
     image.className = "item-image";
     image.src = item.image_url;
-    image.alt = "";
+    image.alt = imageLabel;
     image.loading = "lazy";
     image.referrerPolicy = "no-referrer";
+    image.tabIndex = 0;
+    image.setAttribute("role", "button");
+    image.setAttribute("aria-label", `Enlarge image of ${imageLabel}`);
+    image.title = "Click to enlarge";
     image.addEventListener("error", () => image.remove());
+    image.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openImagePreview(item.image_url, imageLabel);
+    });
+    image.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      openImagePreview(item.image_url, imageLabel);
+    });
     label.append(image);
   }
 
@@ -1332,8 +1365,15 @@ function init() {
   els.compareOverlay.addEventListener("click", (event) => {
     if (event.target === els.compareOverlay) closeCompare();
   });
+  els.imageOverlay.addEventListener("click", closeImagePreview);
+  els.imagePreview.addEventListener("click", closeImagePreview);
+  els.imagePreview.addEventListener("error", closeImagePreview);
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (!els.imageOverlay.hidden) {
+      closeImagePreview();
+      return;
+    }
     if (!els.compareOverlay.hidden) {
       closeCompare();
       return;
