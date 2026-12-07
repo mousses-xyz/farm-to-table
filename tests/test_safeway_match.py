@@ -7,8 +7,10 @@ from app.timeutil import utcnow
 class SafewayMatchTests(unittest.TestCase):
     def test_build_query_strips_quantities_and_filler(self):
         self.assertEqual(safeway.build_query("2 cups flour"), "flour")
-        self.assertEqual(safeway.build_query("fresh oregano"), "oregano")
-        self.assertEqual(safeway.build_query("ground meat"), "meat")
+        self.assertEqual(safeway.build_query("fresh oregano"), "fresh oregano")
+        self.assertEqual(safeway.build_query("dried oregano"), "dried oregano")
+        self.assertEqual(safeway.build_query("ground meat"), "ground meat")
+        self.assertEqual(safeway.build_query("ground beef"), "ground beef")
         self.assertEqual(safeway.build_query("salt and pepper"), "salt pepper")
         self.assertEqual(safeway.build_query("Milk"), "milk")
 
@@ -84,7 +86,11 @@ class SafewayMatchTests(unittest.TestCase):
         self.assertEqual(row["department"], "Dairy, Eggs & Cheese")
         self.assertEqual(row["shelf_name"], "Milk")
         self.assertEqual(row["price"], 2.5)
-        self.assertEqual(row["size"], "1 ga")
+        self.assertEqual(row["size"], "1 gal")
+        self.assertEqual(row["size_quantity"], 128.0)
+        self.assertEqual(row["size_unit"], "fl_oz")
+        self.assertAlmostEqual(row["price_per_unit"], 2.5 / 128)
+        self.assertEqual(row["price_per_unit_label"], "$/fl oz")
         self.assertTrue(row["in_stock"])
         self.assertEqual(row["store_id"], "1234")
         self.assertEqual(row["cached_at"], now)

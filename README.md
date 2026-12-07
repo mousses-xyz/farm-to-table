@@ -4,7 +4,8 @@ Paste a semi-formatted ingredient list, and this local app looks each item up
 at your Safeway store, then sorts the list by physical aisle (with ingredient
 name as the secondary sort). Results are cached in DuckDB so repeat lookups
 are instant, and a **Refresh cache** button re-checks anything older than 30
-days.
+days. The checklist works like Text2Shop: check items off as you shop, add
+more, remove individual items, or clear checked/all.
 
 ## What it does
 
@@ -15,10 +16,16 @@ days.
   separate lines instead.
 - Searches Safeway's store-scoped product search for each ingredient.
 - Picks the most plausible product and records its physical aisle
-  (`Aisle 16`, `Produce`, `Bakery`, etc.), department, shelf, price, and
+  (`Aisle 16`, `Produce`, `Bakery`, etc.), department, shelf, price, size, and
   availability.
-- Caches every result in `data/cache.duckdb` with a `cached_at` timestamp.
+- Normalises package sizes (oz/lb/gal/fl oz/ct) and calculates a unit price:
+  `$/oz` for weight, `$/fl oz` for liquids, and `$/ct` or `$/ea` for counts.
+- Caches every result in `data/cache.duckdb` with a `cached_at` timestamp plus
+  the structured size and unit-price fields.
 - Sorts by store location first, then ingredient name.
+- Supports checking items off, adding more, removing individual items, clearing
+  checked items, and clearing the whole list. Checklist state is saved in
+  `localStorage`.
 - On refresh, re-queries only cached rows older than 30 days and updates both
   the result and the cache date.
 
@@ -73,13 +80,17 @@ cat list.txt | .venv/bin/python scripts/search.py --file -
 ```
 
 The tests cover the Text2Shop parser port, aisle sorting, product matching,
+package-size normalisation, unit-price math (including `pricePer` fallbacks),
 DuckDB upserts/staleness, and the lookup/refresh service flow without hitting
 the network.
 
 ## How the cache works
 
 Each row is keyed by `store_id + normalised ingredient`, so `Milk`, `milk`, and
-`  MILK ` share one cache entry.
+`  MILK ` share one cache entry. The row also stores a canonical size quantity
+and unit (`size_quantity` / `size_unit`) and the derived `price_per_unit` /
+`price_per_unit_label`, so cached results keep their per-ounce math without a
+second Safeway request.
 
 On a normal lookup:
 

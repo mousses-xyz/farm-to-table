@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 from . import config, db, parse, safeway
+from . import size as size_math
 from .sorting import sort_items
 from .timeutil import iso, utcnow
 
@@ -25,6 +26,28 @@ def _row_to_result(row: dict[str, Any], now) -> dict[str, Any]:
         age_days = max(0, (now - cached_at).days)
         stale = cached_at < now - timedelta(days=config.CACHE_TTL_DAYS)
 
+    price = row.get("price")
+    size_quantity = row.get("size_quantity")
+    size_unit = row.get("size_unit")
+    price_per_unit = row.get("price_per_unit")
+    price_per_unit_label = row.get("price_per_unit_label")
+
+    # Older cache rows do not have the structured size fields. Recover a unit
+    # price from the stored size text when possible.
+    if price_per_unit is None and price is not None:
+        calculated = None
+        if size_quantity is not None and size_unit:
+            calculated = size_math.unit_price(price, size_quantity, size_unit)
+        elif row.get("size"):
+            parsed = size_math.parse_size_text(row.get("size"))
+            if parsed is not None:
+                calculated = size_math.unit_price(
+                    price, parsed.get("quantity"), parsed.get("unit")
+                )
+        if calculated is not None:
+            price_per_unit = calculated["value"]
+            price_per_unit_label = calculated["label"]
+
     result = {
         "ingredient": row.get("ingredient"),
         "status": row.get("status"),
@@ -35,8 +58,15 @@ def _row_to_result(row: dict[str, Any], now) -> dict[str, Any]:
         "aisle": row.get("aisle"),
         "aisle_name": row.get("aisle_name"),
         "shelf_name": row.get("shelf_name"),
-        "price": row.get("price"),
+        "price": price,
         "size": row.get("size"),
+        "size_quantity": size_quantity,
+        "size_unit": size_unit,
+        "price_per_unit": price_per_unit,
+        "price_per_unit_label": price_per_unit_label,
+        "price_per_unit_display": size_math.format_unit_price(
+            price_per_unit, price_per_unit_label
+        ),
         "in_stock": row.get("in_stock"),
         "image_url": row.get("image_url"),
         "cached_at": iso(cached_at),
@@ -77,6 +107,11 @@ def _error_result(ingredient: str, message: str) -> dict[str, Any]:
         "shelf_name": None,
         "price": None,
         "size": None,
+        "size_quantity": None,
+        "size_unit": None,
+        "price_per_unit": None,
+        "price_per_unit_label": None,
+        "price_per_unit_display": None,
         "in_stock": None,
         "image_url": None,
         "cached_at": None,

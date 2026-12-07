@@ -16,13 +16,16 @@
           <p id="store-line" class="store-line">Loading store…</p>
         </div>
       </div>
-      <button id="refresh-btn" class="btn btn-light" type="button" disabled>
-        Refresh cache
-      </button>
+      <div class="header-actions">
+        <span id="counter" class="counter" hidden>0/0</span>
+        <button id="refresh-btn" class="btn btn-light" type="button" disabled>
+          Refresh cache
+        </button>
+      </div>
     </header>
 
     <main class="page">
-      <section class="card input-card">
+      <section id="input-card" class="card input-card">
         <div class="card-heading">
           <div>
             <h2>Your ingredient list</h2>
@@ -64,15 +67,42 @@ or:
       <section id="results" class="results" hidden>
         <div id="summary" class="summary"></div>
         <div id="groups" class="groups"></div>
+
+        <div id="list-actions" class="list-actions" hidden>
+          <button id="add-more-btn" class="btn btn-secondary" type="button">
+            Add more
+          </button>
+          <button id="clear-checked-btn" class="btn btn-secondary" type="button">
+            Clear checked
+          </button>
+          <button id="clear-all-btn" class="btn btn-danger" type="button">
+            Clear all
+          </button>
+        </div>
       </section>
 
       <footer class="footer">
         <p>
-          Results are cached in DuckDB. “Refresh cache” re-checks any cached
-          result older than 30 days.
+          Check items off as you shop. Results and checkmarks are saved in your
+          browser; prices and aisles are cached in DuckDB. “Refresh cache”
+          re-checks any cached result older than 30 days.
         </p>
       </footer>
     </main>
+
+    <div id="modal-overlay" class="modal-overlay" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-message">
+        <p id="modal-message" class="modal-message"></p>
+        <div class="modal-actions">
+          <button id="modal-cancel" class="btn btn-secondary" type="button">
+            Cancel
+          </button>
+          <button id="modal-confirm" class="btn btn-danger" type="button">
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
 
     <script src="/static/app.js"></script>
   </body>

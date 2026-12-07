@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS ingredient_cache (
     shelf_name VARCHAR,
     price DOUBLE,
     size VARCHAR,
+    size_quantity DOUBLE,
+    size_unit VARCHAR,
+    price_per_unit DOUBLE,
+    price_per_unit_label VARCHAR,
     in_stock BOOLEAN,
     image_url VARCHAR,
     store_id VARCHAR NOT NULL,
@@ -41,6 +45,13 @@ CREATE TABLE IF NOT EXISTS ingredient_cache (
 # and the cache stays small enough that a scan is effectively free. Drop the
 # old index as a migration for databases created by earlier versions.
 _DROP_INDEX_SQL = "DROP INDEX IF EXISTS idx_ingredient_cache_store_time"
+
+_MIGRATIONS = [
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS size_quantity DOUBLE",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS size_unit VARCHAR",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit DOUBLE",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit_label VARCHAR",
+]
 
 COLUMNS = [
     "cache_key",
@@ -56,6 +67,10 @@ COLUMNS = [
     "shelf_name",
     "price",
     "size",
+    "size_quantity",
+    "size_unit",
+    "price_per_unit",
+    "price_per_unit_label",
     "in_stock",
     "image_url",
     "store_id",
@@ -71,6 +86,8 @@ def _connection() -> Iterator[duckdb.DuckDBPyConnection]:
     try:
         con.execute(_TABLE_SQL)
         con.execute(_DROP_INDEX_SQL)
+        for statement in _MIGRATIONS:
+            con.execute(statement)
         yield con
     finally:
         con.close()

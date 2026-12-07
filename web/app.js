@@ -1,19 +1,38 @@
 const els = {
+  inputCard: document.getElementById("input-card"),
   text: document.getElementById("ingredients"),
   sortBtn: document.getElementById("sort-btn"),
   refreshBtn: document.getElementById("refresh-btn"),
   storeLine: document.getElementById("store-line"),
+  counter: document.getElementById("counter"),
   status: document.getElementById("status"),
   results: document.getElementById("results"),
   summary: document.getElementById("summary"),
   groups: document.getElementById("groups"),
   parseHint: document.getElementById("parse-hint"),
+  listActions: document.getElementById("list-actions"),
+  addMoreBtn: document.getElementById("add-more-btn"),
+  clearCheckedBtn: document.getElementById("clear-checked-btn"),
+  clearAllBtn: document.getElementById("clear-all-btn"),
+  modalOverlay: document.getElementById("modal-overlay"),
+  modalMessage: document.getElementById("modal-message"),
+  modalCancel: document.getElementById("modal-cancel"),
+  modalConfirm: document.getElementById("modal-confirm"),
 };
 
-const DRAFT_KEY = "farm-to-table-draft";
-let lastText = "";
-let busy = false;
-let cacheStats = null;
+const DRAFT_KEY = "farm-to-table-draft-v2";
+const OLD_DRAFT_KEY = "farm-to-table-draft";
+const ITEMS_KEY = "farm-to-table-items-v2";
+
+const state = {
+  items: [],
+  summaryMeta: null,
+  showInput: true,
+  adding: false,
+  busy: false,
+  confirmAction: null,
+  cacheStats: null,
+};
 
 // Direct port of Text2Shop's parser so pasted text behaves identically here.
 function parseText(input) {
@@ -56,6 +75,10 @@ function parseText(input) {
   });
 }
 
+function ingredientKey(value) {
+  return (value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 function plural(count, singular, pluralForm = `${singular}s`) {
   return count === 1 ? singular : pluralForm;
 }
@@ -90,9 +113,93 @@ function showStatus(kind, message) {
   els.status.textContent = message;
 }
 
+function checkedCount() {
+  return state.items.filter((item) => item.checked).length;
+}
+
+function itemsText() {
+  return state.items.map((item) => item.ingredient).join("\n");
+}
+
+function persistItems() {
+  try {
+    const meta = state.summaryMeta ? { ...state.summaryMeta } : null;
+    if (meta) delete meta.restored;
+    localStorage.setItem(
+      ITEMS_KEY,
+      JSON.stringify({ items: state.items, meta })
+    );
+  } catch {
+    // localStorage can be unavailable; the app still works for this session.
+  }
+}
+
+function persistDraft() {
+  try {
+    localStorage.setItem(DRAFT_KEY, els.text.value);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function loadPersisted() {
+  let draft = "";
+  try {
+    draft = localStorage.getItem(DRAFT_KEY);
+    if (draft === null) {
+      draft = localStorage.getItem(OLD_DRAFT_KEY) || "";
+    }
+  } catch {
+    draft = "";
+  }
+  els.text.value = draft;
+
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(ITEMS_KEY) || "null");
+  } catch {
+    stored = null;
+  }
+
+  if (stored && Array.isArray(stored.items)) {
+    const items = stored.items.filter(
+      (item) =>
+        item &&
+        typeof item.ingredient === "string" &&
+        typeof item.status === "string"
+    );
+    if (items.length > 0) {
+      state.items = items.map((item) => ({
+        ...item,
+        checked: Boolean(item.checked),
+      }));
+      state.summaryMeta =
+        stored.meta && typeof stored.meta === "object"
+          ? { ...stored.meta, restored: true }
+          : null;
+      state.showInput = false;
+      state.adding = false;
+      if (draft.trim()) {
+        state.showInput = true;
+        state.adding = true;
+      }
+    }
+  }
+}
+
+function updateInputVisibility() {
+  els.inputCard.hidden = !state.showInput;
+}
+
+function updateSortLabel() {
+  if (state.busy) return;
+  els.sortBtn.textContent =
+    state.adding && state.items.length > 0 ? "Add to list" : "Sort by aisle";
+}
+
 function updateHint() {
   const count = parseText(els.text.value).length;
-  els.sortBtn.disabled = busy || count === 0;
+  els.sortBtn.disabled = state.busy || count === 0;
   if (count > 0) {
     els.parseHint.textContent = `${count} ${plural(
       count,
@@ -105,16 +212,53 @@ function updateHint() {
 }
 
 function setBusy(value) {
-  busy = value;
+  state.busy = value;
   els.text.disabled = value;
   els.refreshBtn.disabled = value;
-  updateHint();
+  els.addMoreBtn.disabled = value;
+  els.clearCheckedBtn.disabled = value;
+  els.clearAllBtn.disabled = value;
+  els.modalCancel.disabled = value;
+  els.modalConfirm.disabled = value;
+
+  if (value) {
+    els.sortBtn.disabled = true;
+    els.sortBtn.textContent = state.adding ? "Adding…" : "Sorting…";
+  } else {
+    updateSortLabel();
+    updateHint();
+  }
+}
+
+function updateCounter() {
+  const total = state.items.length;
+  els.counter.hidden = total === 0;
+  els.counter.textContent = `${checkedCount()}/${total}`;
+}
+
+function updateActions() {
+  const total = state.items.length;
+  const checked = checkedCount();
+
+  els.listActions.hidden = total === 0;
+  els.addMoreBtn.hidden = total === 0;
+  els.clearCheckedBtn.hidden = total === 0 || checked === 0;
+  els.clearCheckedBtn.textContent = `Clear checked (${checked})`;
+  els.clearAllBtn.hidden = total === 0;
+
+  for (const button of [
+    els.addMoreBtn,
+    els.clearCheckedBtn,
+    els.clearAllBtn,
+  ]) {
+    button.disabled = state.busy;
+  }
 }
 
 function updateRefreshLabel() {
-  if (busy) return;
-  const stale = cacheStats ? cacheStats.stale : 0;
-  const ttl = cacheStats ? cacheStats.ttl_days : 30;
+  if (state.busy) return;
+  const stale = state.cacheStats ? state.cacheStats.stale : 0;
+  const ttl = state.cacheStats ? state.cacheStats.ttl_days : 30;
   els.refreshBtn.textContent =
     stale > 0 ? `Refresh cache (${stale} stale)` : "Refresh cache";
   els.refreshBtn.title =
@@ -126,25 +270,35 @@ function updateRefreshLabel() {
       : `Looks for cached results older than ${ttl} days.`;
 }
 
-async function api(path, options = {}) {
-  const response = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
-
-  let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    // Non-JSON responses are handled by the status check below.
+function renderSummary() {
+  if (state.items.length === 0) {
+    els.summary.textContent = "";
+    return;
   }
 
-  if (!response.ok) {
-    const message =
-      (data && data.error) || `Request failed with status ${response.status}.`;
-    throw new Error(message);
+  const total = state.items.length;
+  const found = state.items.filter((item) => item.status === "found").length;
+  const notFound = state.items.filter(
+    (item) => item.status === "not_found"
+  ).length;
+  const errors = state.items.filter((item) => item.status === "error").length;
+  const stale = state.items.filter((item) => item.stale).length;
+  const checked = checkedCount();
+
+  const parts = [`${total} ${plural(total, "ingredient")}`, `${found} found`];
+  if (notFound) parts.push(`${notFound} not found`);
+  if (errors) parts.push(`${errors} failed`);
+  if (stale) parts.push(`${stale} stale`);
+  if (checked) parts.push(`${checked} checked`);
+
+  if (state.summaryMeta && !state.summaryMeta.restored) {
+    const live = Number(state.summaryMeta.live_fetches) || 0;
+    const cached = Number(state.summaryMeta.cache_hits) || 0;
+    parts.push(`${live} live ${plural(live, "search", "searches")}`);
+    parts.push(`${cached} from cache`);
   }
-  return data;
+
+  els.summary.textContent = parts.join(" · ");
 }
 
 function chip(label, className = "") {
@@ -153,8 +307,26 @@ function chip(label, className = "") {
 
 function renderItem(item) {
   const article = text("article", "item");
+  if (item.checked) article.classList.add("checked");
   if (item.status === "error") article.classList.add("is-error");
   if (item.stale) article.classList.add("is-stale");
+
+  const label = text("label", "item-label");
+
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.className = "item-checkbox";
+  checkbox.checked = Boolean(item.checked);
+  checkbox.setAttribute("aria-label", `Toggle ${item.ingredient}`);
+  checkbox.addEventListener("change", () => {
+    item.checked = checkbox.checked;
+    article.classList.toggle("checked", item.checked);
+    persistItems();
+    updateCounter();
+    updateActions();
+    renderSummary();
+  });
+  label.append(checkbox, text("span", "checkmark"));
 
   if (item.image_url) {
     const image = document.createElement("img");
@@ -164,43 +336,44 @@ function renderItem(item) {
     image.loading = "lazy";
     image.referrerPolicy = "no-referrer";
     image.addEventListener("error", () => image.remove());
-    article.append(image);
+    label.append(image);
   }
 
-  const content = text("div", "item-content");
-  content.append(text("h3", "item-name", item.ingredient));
+  const content = text("span", "item-content");
+  content.append(text("span", "item-name", item.ingredient));
+
+  const meta = text("span", "item-meta");
 
   if (item.status === "found") {
     content.append(
-      text("p", "item-product", item.product_name || "Matched product")
+      text("span", "item-product", item.product_name || "Matched product")
     );
-
-    const meta = text("div", "item-meta");
     if (item.size) meta.append(chip(item.size));
     if (typeof item.price === "number") {
       meta.append(chip(`$${item.price.toFixed(2)}`));
+    }
+    if (item.price_per_unit_display) {
+      meta.append(chip(item.price_per_unit_display, "unit-price"));
     }
     if (item.in_stock === true) meta.append(chip("In stock", "good"));
     if (item.in_stock === false) meta.append(chip("Out of stock", "bad"));
     if (item.department) meta.append(chip(item.department));
     if (item.aisle_name) meta.append(chip(item.aisle_name));
     if (item.shelf_name) meta.append(chip(item.shelf_name));
-    content.append(meta);
   } else if (item.status === "not_found") {
     content.append(
-      text("p", "item-product", "No matching product found at this store.")
+      text("span", "item-product", "No matching product found at this store.")
     );
   } else {
     content.append(
       text(
-        "p",
+        "span",
         "item-product error-text",
         item.error ? `Search failed: ${item.error}` : "Search failed."
       )
     );
   }
 
-  const meta = text("div", "item-meta");
   if (item.cached_at) {
     meta.append(chip(`Cached ${formatDate(item.cached_at)}`));
     if (typeof item.age_days === "number" && item.age_days > 0) {
@@ -212,26 +385,37 @@ function renderItem(item) {
   if (item.source === "cache") meta.append(chip("From cache"));
   if (meta.childElementCount > 0) content.append(meta);
 
-  article.append(content);
+  label.append(content);
+  article.append(label);
+
+  const remove = text("button", "item-remove", "×");
+  remove.type = "button";
+  remove.setAttribute("aria-label", `Remove ${item.ingredient}`);
+  remove.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    removeItem(item);
+  });
+  article.append(remove);
+
   return article;
 }
 
-function renderResults(data) {
+function renderResults() {
+  if (state.items.length === 0) {
+    els.results.hidden = true;
+    els.groups.replaceChildren();
+    els.summary.textContent = "";
+    updateCounter();
+    updateActions();
+    return;
+  }
+
   els.results.hidden = false;
   els.groups.replaceChildren();
 
-  const summary = data.summary;
-  const parts = [`${summary.total} ${plural(summary.total, "ingredient")}`];
-  parts.push(`${summary.found} found`);
-  if (summary.not_found) parts.push(`${summary.not_found} not found`);
-  if (summary.errors) parts.push(`${summary.errors} failed`);
-  if (summary.stale) parts.push(`${summary.stale} stale`);
-  parts.push(`${summary.live_fetches} live ${plural(summary.live_fetches, "search", "searches")}`);
-  parts.push(`${summary.cache_hits} from cache`);
-  els.summary.textContent = parts.join(" · ");
-
   const groups = new Map();
-  for (const item of data.items) {
+  for (const item of state.items) {
     const location = item.aisle || item.department || "Unknown";
     if (!groups.has(location)) groups.set(location, []);
     groups.get(location).push(item);
@@ -266,6 +450,50 @@ function renderResults(data) {
     section.append(list);
     els.groups.append(section);
   }
+
+  renderSummary();
+  updateCounter();
+  updateActions();
+}
+
+function removeItem(item) {
+  const index = state.items.indexOf(item);
+  if (index === -1) return;
+
+  state.items.splice(index, 1);
+
+  if (state.items.length === 0) {
+    state.summaryMeta = null;
+    state.showInput = true;
+    state.adding = false;
+  }
+
+  persistItems();
+  updateInputVisibility();
+  updateSortLabel();
+  renderResults();
+  updateHint();
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    // Non-JSON responses are handled by the status check below.
+  }
+
+  if (!response.ok) {
+    const message =
+      (data && data.error) || `Request failed with status ${response.status}.`;
+    throw new Error(message);
+  }
+  return data;
 }
 
 async function loadStore() {
@@ -281,42 +509,76 @@ async function loadStore() {
 
 async function loadStats() {
   try {
-    cacheStats = await api("/api/cache/stats");
+    state.cacheStats = await api("/api/cache/stats");
     updateRefreshLabel();
   } catch {
     // The sort action still works even if stats cannot be read yet.
   }
 }
 
-async function submitList() {
-  const value = els.text.value;
-  const parsed = parseText(value);
+async function handleSubmit() {
+  const draft = els.text.value;
+  const parsed = parseText(draft);
   if (parsed.length === 0) {
-    showStatus("error", "No ingredients found. Paste a list or separate items with commas.");
+    showStatus(
+      "error",
+      "No ingredients found. Paste a list or separate items with commas."
+    );
     return;
   }
 
-  lastText = value;
+  const appending = state.adding && state.items.length > 0;
+  const combined = appending ? `${itemsText()}\n${draft}` : draft;
+  const checkedByKey = new Map(
+    state.items.map((item) => [ingredientKey(item.ingredient), item.checked])
+  );
+
   setBusy(true);
-  els.sortBtn.textContent = "Sorting…";
   showStatus(
     "loading",
-    `Looking up ${parsed.length} ${plural(parsed.length, "ingredient")} at the store…`
+    appending
+      ? `Adding ${parsed.length} ${plural(
+          parsed.length,
+          "ingredient"
+        )} to the list…`
+      : `Looking up ${parsed.length} ${plural(
+          parsed.length,
+          "ingredient"
+        )} at the store…`
   );
 
   try {
     const data = await api("/api/lookup", {
       method: "POST",
-      body: JSON.stringify({ text: value }),
+      body: JSON.stringify({ text: combined }),
     });
-    renderResults(data);
+
+    state.items = data.items.map((item) => ({
+      ...item,
+      checked: checkedByKey.get(ingredientKey(item.ingredient)) || false,
+    }));
+    state.summaryMeta = { ...data.summary, restored: false };
+    state.showInput = false;
+    state.adding = false;
+    els.text.value = "";
+    persistDraft();
+    persistItems();
+    updateInputVisibility();
+    updateSortLabel();
+    renderResults();
 
     const summary = data.summary;
     const kind = summary.errors > 0 ? "warning" : "success";
-    let message = `Sorted ${summary.total} ${plural(
-      summary.total,
-      "ingredient"
-    )} by aisle. ${summary.live_fetches} live ${plural(
+    let message = appending
+      ? `Added ${parsed.length} ${plural(
+          parsed.length,
+          "ingredient"
+        )}. ${summary.total} total, sorted by aisle.`
+      : `Sorted ${summary.total} ${plural(
+          summary.total,
+          "ingredient"
+        )} by aisle.`;
+    message += ` ${summary.live_fetches} live ${plural(
       summary.live_fetches,
       "search",
       "searches"
@@ -341,14 +603,75 @@ async function submitList() {
     showStatus("error", error.message);
   } finally {
     setBusy(false);
-    els.sortBtn.textContent = "Sort by aisle";
+    updateSortLabel();
     updateHint();
-    updateRefreshLabel();
+    updateInputVisibility();
   }
 }
 
+function startAddMore() {
+  if (!state.items.length || state.busy) return;
+  state.adding = true;
+  state.showInput = true;
+  updateInputVisibility();
+  updateSortLabel();
+  updateHint();
+  els.text.focus();
+  els.inputCard.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function openConfirm(action) {
+  if (state.busy) return;
+
+  const checked = checkedCount();
+  const total = state.items.length;
+  if (action === "clearChecked" && checked === 0) return;
+  if (action === "clearAll" && total === 0) return;
+
+  state.confirmAction = action;
+  els.modalMessage.textContent =
+    action === "clearChecked"
+      ? `Remove ${checked} checked ${plural(checked, "item")}?`
+      : `Remove all ${total} ${plural(total, "item")}?`;
+  els.modalOverlay.hidden = false;
+  els.modalCancel.focus();
+}
+
+function closeConfirm() {
+  state.confirmAction = null;
+  els.modalOverlay.hidden = true;
+}
+
+function confirmAction() {
+  const action = state.confirmAction;
+  if (!action) return;
+
+  if (action === "clearChecked") {
+    state.items = state.items.filter((item) => !item.checked);
+    if (state.items.length === 0) {
+      state.summaryMeta = null;
+      state.showInput = true;
+      state.adding = false;
+    }
+  } else if (action === "clearAll") {
+    state.items = [];
+    state.summaryMeta = null;
+    state.showInput = true;
+    state.adding = false;
+    els.text.value = "";
+    persistDraft();
+  }
+
+  persistItems();
+  closeConfirm();
+  updateInputVisibility();
+  updateSortLabel();
+  renderResults();
+  updateHint();
+}
+
 async function refreshCache() {
-  if (busy) return;
+  if (state.busy) return;
 
   setBusy(true);
   els.refreshBtn.textContent = "Refreshing…";
@@ -373,12 +696,21 @@ async function refreshCache() {
       }
     }
 
-    if (data.refreshed > 0 && lastText) {
+    if (data.refreshed > 0 && state.items.length > 0) {
+      const checkedByKey = new Map(
+        state.items.map((item) => [ingredientKey(item.ingredient), item.checked])
+      );
       const fresh = await api("/api/lookup", {
         method: "POST",
-        body: JSON.stringify({ text: lastText }),
+        body: JSON.stringify({ text: itemsText() }),
       });
-      renderResults(fresh);
+      state.items = fresh.items.map((item) => ({
+        ...item,
+        checked: checkedByKey.get(ingredientKey(item.ingredient)) || false,
+      }));
+      state.summaryMeta = { ...fresh.summary, restored: false };
+      persistItems();
+      renderResults();
     }
 
     await loadStats();
@@ -392,32 +724,43 @@ async function refreshCache() {
 }
 
 function init() {
-  try {
-    els.text.value = localStorage.getItem(DRAFT_KEY) || "";
-  } catch {
-    // localStorage can be unavailable in private browsing; ignore it.
-  }
+  loadPersisted();
 
   els.text.addEventListener("input", () => {
-    try {
-      localStorage.setItem(DRAFT_KEY, els.text.value);
-    } catch {
-      // Ignore storage failures.
-    }
+    persistDraft();
     updateHint();
   });
 
   els.text.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
-      submitList();
+      handleSubmit();
     }
   });
 
-  els.sortBtn.addEventListener("click", submitList);
+  els.sortBtn.addEventListener("click", handleSubmit);
   els.refreshBtn.addEventListener("click", refreshCache);
+  els.addMoreBtn.addEventListener("click", startAddMore);
+  els.clearCheckedBtn.addEventListener("click", () =>
+    openConfirm("clearChecked")
+  );
+  els.clearAllBtn.addEventListener("click", () => openConfirm("clearAll"));
+  els.modalCancel.addEventListener("click", closeConfirm);
+  els.modalConfirm.addEventListener("click", confirmAction);
+  els.modalOverlay.addEventListener("click", (event) => {
+    if (event.target === els.modalOverlay) closeConfirm();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !els.modalOverlay.hidden) closeConfirm();
+  });
 
   setBusy(false);
+  updateInputVisibility();
+  updateSortLabel();
+  updateHint();
+  updateCounter();
+  updateActions();
+  renderResults();
   loadStore();
   loadStats();
 }

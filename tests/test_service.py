@@ -47,7 +47,9 @@ class ServiceTests(unittest.TestCase):
                         "aisleName": "Test Aisle|1_1",
                         "shelfName": "Test Shelf",
                         "price": 1.0,
-                        "labels": [{"labelName": "1 ea"}],
+                        "dispItemSizeQty": "16.0",
+                        "dispUnitOfMeasure": "OZ",
+                        "labels": [{"labelName": "16 oz"}],
                     }
                 ],
             }
@@ -125,6 +127,26 @@ class ServiceTests(unittest.TestCase):
         data = service.lookup_text("   \n ")
         self.assertEqual(data["items"], [])
         self.assertEqual(data["summary"]["total"], 0)
+
+    def test_cached_row_without_structured_size_gets_unit_price(self):
+        service.lookup_text("Milk")
+        key = service.cache_key("1234", "Milk")
+        row = db.get_many([key])[key]
+
+        # Simulate a row written by the pre-unit-price version.
+        row["size"] = "16 oz"
+        row["size_quantity"] = None
+        row["size_unit"] = None
+        row["price_per_unit"] = None
+        row["price_per_unit_label"] = None
+        row["price"] = 1.0
+        db.upsert(row)
+
+        data = service.lookup_text("Milk")
+        item = data["items"][0]
+        self.assertEqual(data["summary"]["cache_hits"], 1)
+        self.assertAlmostEqual(item["price_per_unit"], 1.0 / 16)
+        self.assertEqual(item["price_per_unit_display"], "$0.062/oz")
 
 
 if __name__ == "__main__":

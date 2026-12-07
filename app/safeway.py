@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import Any
 
 from . import config
+from . import size as size_math
 
 SEARCH_ENDPOINT = "https://www.safeway.com/abs/pub/xapi/search/substitute"
 
@@ -104,14 +105,10 @@ _FILLER_WORDS = {
     "crushed",
     "cubed",
     "diced",
-    "dried",
     "finely",
     "for",
-    "fresh",
     "freshly",
-    "frozen",
     "grated",
-    "ground",
     "large",
     "medium",
     "minced",
@@ -359,12 +356,19 @@ def search_products(query: str, store_id: str, rows: int | None = None) -> dict[
     return response
 
 
-def _first_label(doc: dict[str, Any]) -> str | None:
+def _fallback_label(doc: dict[str, Any]) -> str | None:
     labels = doc.get("labels")
     if isinstance(labels, list):
         for label in labels:
-            if isinstance(label, dict) and label.get("labelName"):
-                return str(label["labelName"])
+            if not isinstance(label, dict):
+                continue
+            value = label.get("labelName")
+            if not value:
+                continue
+            lowered = str(value).strip().lower()
+            if lowered == "snap" or lowered.startswith("more sizes"):
+                continue
+            return str(value)
     return None
 
 
@@ -387,12 +391,9 @@ def to_row(
     aisle_name_raw = doc.get("aisleName") or ""
     aisle_name = aisle_name_raw.split("|", 1)[0].strip() or None
 
-    size = _first_label(doc)
-    if not size:
-        quantity = doc.get("dispItemSizeQty")
-        measure = doc.get("dispUnitOfMeasure")
-        if quantity and measure:
-            size = f"{quantity} {measure}".strip()
+    size_info = size_math.size_from_doc(doc)
+    unit_price = size_math.price_per_unit_from_doc(doc, size_info)
+    size_label = (size_info or {}).get("label") or _fallback_label(doc)
 
     return {
         "ingredient": ingredient,
@@ -406,7 +407,11 @@ def to_row(
         "aisle_name": aisle_name,
         "shelf_name": doc.get("shelfName"),
         "price": _as_float(doc.get("price")),
-        "size": size,
+        "size": size_label,
+        "size_quantity": (size_info or {}).get("quantity"),
+        "size_unit": (size_info or {}).get("unit"),
+        "price_per_unit": (unit_price or {}).get("value"),
+        "price_per_unit_label": (unit_price or {}).get("label"),
         "in_stock": str(doc.get("inventoryAvailable")) == "1",
         "image_url": doc.get("imageUrl"),
         "store_id": str(store["store_id"]),
@@ -434,6 +439,10 @@ def not_found_row(
         "shelf_name": None,
         "price": None,
         "size": None,
+        "size_quantity": None,
+        "size_unit": None,
+        "price_per_unit": None,
+        "price_per_unit_label": None,
         "in_stock": None,
         "image_url": None,
         "store_id": str(store["store_id"]),

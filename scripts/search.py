@@ -44,8 +44,16 @@ def _print_human(data: dict) -> None:
                 else ""
             )
             size = f" [{item['size']}]" if item.get("size") else ""
+            unit_price = (
+                f" ({item['price_per_unit_display']})"
+                if item.get("price_per_unit_display")
+                else ""
+            )
             stock = "" if item.get("in_stock") is not False else " (out of stock)"
-            print(f"  {ingredient:<26} {item.get('product_name')}{size}{price}{stock}")
+            print(
+                f"  {ingredient:<26} {item.get('product_name')}"
+                f"{size}{price}{unit_price}{stock}"
+            )
         elif item["status"] == "not_found":
             print(f"  {ingredient:<26} (no matching product)")
         else:
