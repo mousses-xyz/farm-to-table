@@ -64,13 +64,8 @@ def _print_human(data: dict) -> None:
     print(
         f"{summary['total']} ingredients · {summary['found']} found · "
         f"{summary['not_found']} not found · {summary['errors']} errors · "
-        f"{summary['live_fetches']} live · {summary['cache_hits']} cached"
+        f"{summary['live_fetches']} live"
     )
-    if summary["stale"]:
-        print(
-            f"{summary['stale']} cached result(s) are older than "
-            f"{summary['ttl_days']} days. Run scripts/refresh_cache.py."
-        )
 
 
 def main() -> int:
@@ -82,11 +77,6 @@ def main() -> int:
     )
     parser.add_argument("--file", help="Read ingredients from a file ('-' for stdin).")
     parser.add_argument("--json", action="store_true", help="Print raw JSON.")
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Ignore the cache and query Safeway for every ingredient.",
-    )
     args = parser.parse_args()
 
     text = _read_text(args)
@@ -94,7 +84,7 @@ def main() -> int:
         parser.error("provide ingredient text or --file")
 
     try:
-        data = service.lookup_text(text, force=args.force)
+        data = service.lookup_text(text)
     except (ValueError, service.safeway.SafewayError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

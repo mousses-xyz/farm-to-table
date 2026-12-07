@@ -248,17 +248,6 @@ textarea {
   background: var(--green-dark);
 }
 
-.btn-light {
-  color: var(--green-dark);
-  background: #fff;
-  border-color: rgba(255, 255, 255, 0.5);
-  white-space: nowrap;
-}
-
-.btn-light:hover:not(:disabled) {
-  background: var(--green-soft);
-}
-
 .status {
   margin: 1rem 0;
   padding: 0.8rem 1rem;
@@ -372,10 +361,6 @@ textarea {
   background: #fffafa;
 }
 
-.item.is-stale {
-  background: #fffdf4;
-}
-
 .item-image {
   width: 52px;
   height: 52px;
@@ -446,22 +431,10 @@ textarea {
   border-color: #cfdec8;
 }
 
-.chip.warn {
-  color: var(--amber);
-  background: var(--amber-soft);
-  border-color: #ecd7ad;
-}
-
 .chip.bad {
   color: var(--red);
   background: var(--red-soft);
   border-color: #ebc6c1;
-}
-
-.chip.live {
-  color: #355b73;
-  background: var(--blue-soft);
-  border-color: #cddbe7;
 }
 
 .chip.unit-price {
@@ -826,7 +799,35 @@ textarea {
 }
 
 .compare-product {
-  min-width: 220px;
+  min-width: 240px;
+}
+
+.compare-product-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.compare-thumb {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  object-fit: contain;
+  padding: 0.2rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: zoom-in;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.compare-thumb:hover {
+  transform: scale(1.05);
+  border-color: #cfdec8;
+}
+
+.compare-product-details {
+  min-width: 0;
 }
 
 .compare-name {

@@ -32,7 +32,7 @@ def main() -> int:
     store = data.get("store") or {}
     print(store.get("label") or "Safeway")
     print(f"Database:      {data['db_path']}")
-    print(f"Cached rows:   {data['total']}")
+    print(f"Snapshot rows: {data['total']}")
     print(f"Older than {data['ttl_days']}d: {data['stale']}")
     print(f"Oldest entry:  {data['oldest_cached_at'] or '—'}")
     print(f"Newest entry:  {data['newest_cached_at'] or '—'}")

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Refresh cached Safeway lookups that are older than the cache TTL."""
+"""Re-fetch snapshot rows older than the TTL.
+
+The web UI does not read snapshots; this script is an optional maintenance
+tool for refreshing stored fetch metadata.
+"""
 
 from __future__ import annotations
 
@@ -44,7 +48,7 @@ def main() -> int:
         print()
 
     print(
-        f"Checked {data['checked']} cached result(s) older than "
+        f"Checked {data['checked']} snapshot(s) older than "
         f"{data['ttl_days']} days."
     )
     print(f"Refreshed {data['refreshed']} · failed {data['failed']}")
@@ -62,7 +66,7 @@ def main() -> int:
     stats = data.get("stats") or {}
     print()
     print(
-        f"Cache now: {stats.get('total', 0)} total, "
+        f"Snapshots now: {stats.get('total', 0)} total, "
         f"{stats.get('stale', 0)} still stale."
     )
     return 0 if data["failed"] == 0 else 2

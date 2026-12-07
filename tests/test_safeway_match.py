@@ -128,6 +128,7 @@ class SafewayMatchTests(unittest.TestCase):
                 "itemSizeQty": "10",
                 "unitOfMeasure": "OZ",
                 "inventoryAvailable": "1",
+                "imageUrl": "https://example.test/salami.jpg",
             },
             {
                 "name": "Mystery Salami",
@@ -145,6 +146,7 @@ class SafewayMatchTests(unittest.TestCase):
         )
         self.assertAlmostEqual(options[0]["price_per_unit"], 0.8)
         self.assertEqual(options[0]["price_per_unit_display"], "$0.800/oz")
+        self.assertEqual(options[0]["image_url"], "https://example.test/salami.jpg")
         self.assertIsNone(options[-1]["price_per_unit"])
 
     def test_not_found_row_has_no_location(self):

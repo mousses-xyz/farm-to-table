@@ -2,7 +2,6 @@ const els = {
   inputCard: document.getElementById("input-card"),
   text: document.getElementById("ingredients"),
   sortBtn: document.getElementById("sort-btn"),
-  refreshBtn: document.getElementById("refresh-btn"),
   storeLine: document.getElementById("store-line"),
   counter: document.getElementById("counter"),
   status: document.getElementById("status"),
@@ -52,12 +51,10 @@ const MAX_QUANTITY = 99;
 
 const state = {
   items: [],
-  summaryMeta: null,
   showInput: true,
   adding: false,
   busy: false,
   confirmAction: null,
-  cacheStats: null,
   activeTab: "shopping",
   recipes: [],
   recipesLoaded: false,
@@ -144,12 +141,6 @@ function formatDate(value) {
   });
 }
 
-function formatAge(days) {
-  if (days === null || days === undefined) return "";
-  if (days <= 0) return "today";
-  return `${days} ${plural(days, "day")} old`;
-}
-
 function showStatus(kind, message) {
   els.status.hidden = false;
   els.status.className = `status ${kind}`;
@@ -202,12 +193,7 @@ function preserveItemState(items) {
 
 function persistItems() {
   try {
-    const meta = state.summaryMeta ? { ...state.summaryMeta } : null;
-    if (meta) delete meta.restored;
-    localStorage.setItem(
-      ITEMS_KEY,
-      JSON.stringify({ items: state.items, meta })
-    );
+    localStorage.setItem(ITEMS_KEY, JSON.stringify({ items: state.items }));
   } catch {
     // localStorage can be unavailable; the app still works for this session.
   }
@@ -253,10 +239,6 @@ function loadPersisted() {
         checked: Boolean(item.checked),
         quantity: itemQuantity(item),
       }));
-      state.summaryMeta =
-        stored.meta && typeof stored.meta === "object"
-          ? { ...stored.meta, restored: true }
-          : null;
       state.showInput = false;
       state.adding = false;
       if (draft.trim()) {
@@ -294,7 +276,6 @@ function updateHint() {
 function setBusy(value) {
   state.busy = value;
   els.text.disabled = value;
-  els.refreshBtn.disabled = value;
   els.saveRecipeBtn.disabled = value;
   els.addMoreBtn.disabled = value;
   els.clearCheckedBtn.disabled = value;
@@ -338,21 +319,6 @@ function updateActions() {
   }
 }
 
-function updateRefreshLabel() {
-  if (state.busy) return;
-  const stale = state.cacheStats ? state.cacheStats.stale : 0;
-  const ttl = state.cacheStats ? state.cacheStats.ttl_days : 30;
-  els.refreshBtn.textContent =
-    stale > 0 ? `Refresh cache (${stale} stale)` : "Refresh cache";
-  els.refreshBtn.title =
-    stale > 0
-      ? `${stale} cached ${plural(
-          stale,
-          "result"
-        )} older than ${ttl} days can be refreshed.`
-      : `Looks for cached results older than ${ttl} days.`;
-}
-
 function renderSummary() {
   if (state.items.length === 0) {
     els.summary.textContent = "";
@@ -365,23 +331,14 @@ function renderSummary() {
     (item) => item.status === "not_found"
   ).length;
   const errors = state.items.filter((item) => item.status === "error").length;
-  const stale = state.items.filter((item) => item.stale).length;
   const checked = checkedCount();
   const totalPrice = estimatedTotal();
 
   const parts = [`${total} ${plural(total, "ingredient")}`, `${found} found`];
   if (notFound) parts.push(`${notFound} not found`);
   if (errors) parts.push(`${errors} failed`);
-  if (stale) parts.push(`${stale} stale`);
   if (checked) parts.push(`${checked} checked`);
   if (totalPrice > 0) parts.push(`est. $${totalPrice.toFixed(2)}`);
-
-  if (state.summaryMeta && !state.summaryMeta.restored) {
-    const live = Number(state.summaryMeta.live_fetches) || 0;
-    const cached = Number(state.summaryMeta.cache_hits) || 0;
-    parts.push(`${live} live ${plural(live, "search", "searches")}`);
-    parts.push(`${cached} from cache`);
-  }
 
   els.summary.textContent = parts.join(" · ");
 }
@@ -504,14 +461,34 @@ function openCompare(item) {
 
     const productCell = document.createElement("td");
     productCell.className = "compare-product";
-    productCell.append(
-      text("span", "compare-name", option.product_name || "Unnamed product")
-    );
+    const productMain = text("div", "compare-product-main");
+    const optionName = option.product_name || "Unnamed product";
+
+    if (option.image_url) {
+      const thumb = document.createElement("img");
+      thumb.className = "compare-thumb";
+      thumb.src = option.image_url;
+      thumb.alt = optionName;
+      thumb.loading = "lazy";
+      thumb.referrerPolicy = "no-referrer";
+      thumb.title = "Click to enlarge";
+      thumb.addEventListener("error", () => thumb.remove());
+      thumb.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openImagePreview(option.image_url, optionName);
+      });
+      productMain.append(thumb);
+    }
+
+    const details = text("div", "compare-product-details");
+    details.append(text("span", "compare-name", optionName));
 
     const badges = text("div", "compare-badges");
     if (selected) badges.append(chip("Selected", "good"));
     if (index === lowestIndex) badges.append(chip("Lowest unit price", "good"));
-    if (badges.childElementCount > 0) productCell.append(badges);
+    if (badges.childElementCount > 0) details.append(badges);
+    productMain.append(details);
+    productCell.append(productMain);
     row.append(productCell);
 
     row.append(text("td", "", option.size || "—"));
@@ -585,7 +562,6 @@ function renderItem(item) {
   const article = text("article", "item");
   if (item.checked) article.classList.add("checked");
   if (item.status === "error") article.classList.add("is-error");
-  if (item.stale) article.classList.add("is-stale");
 
   const label = text("label", "item-label");
 
@@ -673,14 +649,13 @@ function renderItem(item) {
   }
 
   if (item.cached_at) {
-    meta.append(chip(`Cached ${formatDate(item.cached_at)}`));
-    if (typeof item.age_days === "number" && item.age_days > 0) {
-      meta.append(chip(formatAge(item.age_days)));
+    const fetchedChip = chip(`Fetched ${formatDate(item.cached_at)}`);
+    const fetchedAt = new Date(item.cached_at);
+    if (!Number.isNaN(fetchedAt.getTime())) {
+      fetchedChip.title = fetchedAt.toLocaleString();
     }
+    meta.append(fetchedChip);
   }
-  if (item.stale) meta.append(chip("Stale — refresh cache", "warn"));
-  if (item.source === "live") meta.append(chip("Live search", "live"));
-  if (item.source === "cache") meta.append(chip("From cache"));
   if (meta.childElementCount > 0) content.append(meta);
 
   label.append(content);
@@ -831,7 +806,6 @@ function removeItem(item) {
   state.items.splice(index, 1);
 
   if (state.items.length === 0) {
-    state.summaryMeta = null;
     state.showInput = true;
     state.adding = false;
   }
@@ -875,15 +849,6 @@ async function loadStore() {
   }
 }
 
-async function loadStats() {
-  try {
-    state.cacheStats = await api("/api/cache/stats");
-    updateRefreshLabel();
-  } catch {
-    // The sort action still works even if stats cannot be read yet.
-  }
-}
-
 async function handleSubmit() {
   const draft = els.text.value;
   const parsed = parseText(draft);
@@ -919,7 +884,6 @@ async function handleSubmit() {
     });
 
     state.items = preserveItemState(data.items);
-    state.summaryMeta = { ...data.summary, restored: false };
     state.showInput = false;
     state.adding = false;
     els.text.value = "";
@@ -940,27 +904,14 @@ async function handleSubmit() {
           summary.total,
           "ingredient"
         )} by aisle.`;
-    message += ` ${summary.live_fetches} live ${plural(
-      summary.live_fetches,
-      "search",
-      "searches"
-    )}, ${summary.cache_hits} from cache.`;
+    message += " Fetched live from Safeway.";
     if (summary.errors > 0) {
       message += ` ${summary.errors} ${plural(
         summary.errors,
         "lookup"
       )} failed; try again.`;
     }
-    if (summary.stale > 0) {
-      message += ` ${summary.stale} cached ${plural(
-        summary.stale,
-        "result"
-      )} ${plural(summary.stale, "is", "are")} older than ${
-        summary.ttl_days
-      } days — use Refresh cache.`;
-    }
     showStatus(kind, message);
-    await loadStats();
   } catch (error) {
     showStatus("error", error.message);
   } finally {
@@ -1033,13 +984,11 @@ async function confirmAction() {
   if (pending.action === "clearChecked") {
     state.items = state.items.filter((item) => !item.checked);
     if (state.items.length === 0) {
-      state.summaryMeta = null;
       state.showInput = true;
       state.adding = false;
     }
   } else if (pending.action === "clearAll") {
     state.items = [];
-    state.summaryMeta = null;
     state.showInput = true;
     state.adding = false;
     els.text.value = "";
@@ -1052,53 +1001,6 @@ async function confirmAction() {
   updateSortLabel();
   renderResults();
   updateHint();
-}
-
-async function refreshCache() {
-  if (state.busy) return;
-
-  setBusy(true);
-  els.refreshBtn.textContent = "Refreshing…";
-  showStatus("loading", "Checking the cache for results older than 30 days…");
-
-  try {
-    const data = await api("/api/refresh", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-
-    let message;
-    if (data.checked === 0) {
-      message = `Cache is up to date — no results older than ${data.ttl_days} days.`;
-    } else {
-      message = `Refreshed ${data.refreshed} of ${data.checked} cached ${plural(
-        data.checked,
-        "result"
-      )} older than ${data.ttl_days} days.`;
-      if (data.failed > 0) {
-        message += ` ${data.failed} failed and will be retried next time.`;
-      }
-    }
-
-    if (data.refreshed > 0 && state.items.length > 0) {
-      const fresh = await api("/api/lookup", {
-        method: "POST",
-        body: JSON.stringify({ text: itemsText() }),
-      });
-      state.items = preserveItemState(fresh.items);
-      state.summaryMeta = { ...fresh.summary, restored: false };
-      persistItems();
-      renderResults();
-    }
-
-    await loadStats();
-    showStatus(data.failed > 0 ? "warning" : "success", message);
-  } catch (error) {
-    showStatus("error", error.message);
-  } finally {
-    setBusy(false);
-    updateRefreshLabel();
-  }
 }
 
 function switchTab(tab, options = {}) {
@@ -1349,7 +1251,6 @@ function init() {
   });
 
   els.sortBtn.addEventListener("click", handleSubmit);
-  els.refreshBtn.addEventListener("click", refreshCache);
   els.saveRecipeBtn.addEventListener("click", saveCurrentAsRecipe);
   els.addMoreBtn.addEventListener("click", startAddMore);
   els.clearCheckedBtn.addEventListener("click", () =>
@@ -1411,7 +1312,6 @@ function init() {
   updateActions();
   renderResults();
   loadStore();
-  loadStats();
 
   let savedTab = "shopping";
   try {

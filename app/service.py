@@ -1,4 +1,4 @@
-"""Business logic: lookup, cache, sort, and refresh."""
+"""Business logic: live lookup, snapshot persistence, sorting, and refresh."""
 
 from __future__ import annotations
 
@@ -153,8 +153,13 @@ def _summarize(items: list[dict[str, Any]], now, *, cache_hits: int, live_fetche
     }
 
 
-def lookup_text(text: str, force: bool = False) -> dict[str, Any]:
-    """Parse ingredients, use fresh cache where possible, search missing ones."""
+def lookup_text(text: str) -> dict[str, Any]:
+    """Fetch every ingredient live, then record the latest snapshot in DuckDB.
+
+    The database is an audit/recency record, not a read-through cache: cached
+    product rows are never used to answer a lookup. Each successful fetch
+    replaces the row and bumps its `cached_at` timestamp.
+    """
     ingredients = parse.parse_text(text)
     if not ingredients:
         return {
@@ -165,22 +170,13 @@ def lookup_text(text: str, force: bool = False) -> dict[str, Any]:
         raise ValueError(f"Too many ingredients ({len(ingredients)}). The limit is {MAX_ITEMS}.")
 
     store = safeway.resolve_store()
-    keys = [cache_key(store["store_id"], ingredient) for ingredient in ingredients]
-    cached = {} if force else db.get_many(keys)
 
     now = utcnow()
     results: list[dict[str, Any]] = []
-    cache_hits = 0
     live_fetches = 0
 
-    for ingredient, key in zip(ingredients, keys):
-        if key in cached:
-            result = _row_to_result(cached[key], now)
-            cache_hits += 1
-            results.append(result)
-            continue
-
-        if live_fetches and config.REQUEST_DELAY_SECONDS:
+    for index, ingredient in enumerate(ingredients):
+        if index and config.REQUEST_DELAY_SECONDS:
             time.sleep(config.REQUEST_DELAY_SECONDS)
 
         try:
@@ -197,7 +193,7 @@ def lookup_text(text: str, force: bool = False) -> dict[str, Any]:
     return {
         "items": results,
         "summary": _summarize(
-            results, now, cache_hits=cache_hits, live_fetches=live_fetches
+            results, now, cache_hits=0, live_fetches=live_fetches
         ),
         "store": store,
     }

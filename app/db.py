@@ -1,4 +1,9 @@
-"""DuckDB-backed cache for ingredient -> aisle lookups."""
+"""DuckDB-backed last-fetch snapshots plus recipe storage.
+
+Ingredient rows are written after every live Safeway lookup so the most recent
+fetch date and product details are available for inspection. Lookups never read
+these rows back to answer a request.
+"""
 
 from __future__ import annotations
 

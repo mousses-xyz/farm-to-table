@@ -63,7 +63,7 @@ class ServiceTests(unittest.TestCase):
         safeway.search_products = self.old_search_products
         self.temp_dir.cleanup()
 
-    def test_lookup_caches_live_results(self):
+    def test_lookup_fetches_live_every_time(self):
         first = service.lookup_text("Milk, eggs")
         self.assertEqual([item["ingredient"] for item in first["items"]], ["eggs", "Milk"])
         self.assertEqual(first["summary"]["live_fetches"], 2)
@@ -71,9 +71,13 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(self.searches), 2)
 
         second = service.lookup_text("milk, EGGS")
-        self.assertEqual(second["summary"]["live_fetches"], 0)
-        self.assertEqual(second["summary"]["cache_hits"], 2)
-        self.assertEqual(len(self.searches), 2)
+        self.assertEqual(second["summary"]["live_fetches"], 2)
+        self.assertEqual(second["summary"]["cache_hits"], 0)
+        self.assertEqual(len(self.searches), 4)
+
+        key = service.cache_key("1234", "Milk")
+        row = db.get_many([key])[key]
+        self.assertGreater(row["cached_at"], utcnow() - timedelta(hours=1))
 
     def test_lookup_stores_sorted_alternatives(self):
         docs = [
@@ -116,26 +120,32 @@ class ServiceTests(unittest.TestCase):
         )
         self.assertAlmostEqual(item["alternatives"][0]["price_per_unit"], 0.8)
 
-        # The comparison list is cached with the ingredient row.
-        cached = service.lookup_text("salami")
-        self.assertEqual(cached["summary"]["cache_hits"], 1)
+        # The comparison list is stored on the row and also returned live.
+        key = service.cache_key("1234", "salami")
+        row = db.get_many([key])[key]
+        self.assertIn("Brand B Salami - 10 Oz", row["alternatives"])
+
+        again = service.lookup_text("salami")
+        self.assertEqual(again["summary"]["live_fetches"], 1)
         self.assertEqual(
-            [option["product_name"] for option in cached["items"][0]["alternatives"]],
+            [option["product_name"] for option in again["items"][0]["alternatives"]],
             ["Brand B Salami - 10 Oz", "Brand A Salami - 7 Oz", "Mystery Salami"],
         )
 
-    def test_lookup_marks_stale_cache_rows(self):
+    def test_old_cache_row_is_not_used_for_lookup(self):
         service.lookup_text("Milk")
         key = service.cache_key("1234", "Milk")
         row = db.get_many([key])[key]
         row["cached_at"] = utcnow() - timedelta(days=40)
+        row["price"] = 999.0
         db.upsert(row)
 
         data = service.lookup_text("Milk")
-        self.assertEqual(data["summary"]["cache_hits"], 1)
-        self.assertEqual(data["summary"]["stale"], 1)
-        self.assertTrue(data["items"][0]["stale"])
-        self.assertEqual(len(self.searches), 1)
+        self.assertEqual(data["summary"]["live_fetches"], 1)
+        self.assertEqual(data["summary"]["cache_hits"], 0)
+        self.assertEqual(data["items"][0]["price"], 1.0)
+        self.assertFalse(data["items"][0]["stale"])
+        self.assertEqual(len(self.searches), 2)
 
     def test_refresh_stale_updates_timestamp(self):
         service.lookup_text("Milk")
@@ -177,23 +187,23 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(data["items"], [])
         self.assertEqual(data["summary"]["total"], 0)
 
-    def test_cached_row_without_structured_size_gets_unit_price(self):
-        service.lookup_text("Milk")
-        key = service.cache_key("1234", "Milk")
-        row = db.get_many([key])[key]
+    def test_row_result_recovers_unit_price_from_size_text(self):
+        item = service._row_to_result(
+            {
+                "ingredient": "Milk",
+                "status": "found",
+                "product_name": "Test Milk",
+                "price": 1.0,
+                "size": "16 oz",
+                "size_quantity": None,
+                "size_unit": None,
+                "price_per_unit": None,
+                "price_per_unit_label": None,
+                "cached_at": utcnow(),
+            },
+            utcnow(),
+        )
 
-        # Simulate a row written by the pre-unit-price version.
-        row["size"] = "16 oz"
-        row["size_quantity"] = None
-        row["size_unit"] = None
-        row["price_per_unit"] = None
-        row["price_per_unit_label"] = None
-        row["price"] = 1.0
-        db.upsert(row)
-
-        data = service.lookup_text("Milk")
-        item = data["items"][0]
-        self.assertEqual(data["summary"]["cache_hits"], 1)
         self.assertAlmostEqual(item["price_per_unit"], 1.0 / 16)
         self.assertEqual(item["price_per_unit_display"], "$0.062/oz")
 

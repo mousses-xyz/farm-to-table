@@ -2,12 +2,12 @@
 
 Paste a semi-formatted ingredient list, and this local app looks each item up
 at your Safeway store, then sorts the list by physical aisle (with ingredient
-name as the secondary sort). Results are cached in DuckDB so repeat lookups
-are instant, and a **Refresh cache** button re-checks anything older than 30
-days. The checklist works like Text2Shop: check items off as you shop, add
-more, adjust quantities, remove individual items, or clear checked/all. A
-separate **Recipes** tab stores reusable ingredient lists in DuckDB and can
-add them to the shopping list.
+name as the secondary sort). Every sort fetches live from Safeway; DuckDB
+records the latest fetched product snapshot and timestamp, but is never used
+to answer a lookup. The checklist works like Text2Shop: check items off as you
+shop, add more, adjust quantities, remove individual items, or clear
+checked/all. A separate **Recipes** tab stores reusable ingredient lists in
+DuckDB and can add them to the shopping list.
 
 ## What it does
 
@@ -25,11 +25,14 @@ add them to the shopping list.
 - Keeps the store's complete search result set for each ingredient. When more
   than one product comes back, the item shows a **Compare** button with a
   side-by-side table of brands/products sorted by price per unit (lowest
-  first). Everything in that table comes directly from the Safeway search.
+  first), including product thumbnails. Everything in that table comes
+  directly from the Safeway search.
 - Product images open a full-size preview; clicking anywhere on the preview
   closes it.
-- Caches every result in `data/cache.duckdb` with a `cached_at` timestamp plus
-  the structured size, unit-price, and comparison fields.
+- Fetches live on every sort and records the latest product snapshot in
+  `data/cache.duckdb` with a `cached_at` timestamp plus the structured size,
+  unit-price, and comparison fields. The database is an audit/recency record,
+  not a lookup cache.
 - Sorts by store location first, then ingredient name.
 - Supports checking items off, adding more, removing individual items, clearing
   checked items, and clearing the whole list. Checklist state is saved in
@@ -42,8 +45,6 @@ add them to the shopping list.
   `recipes` table. The **Recipes** tab can create, edit, delete, and add a
   recipe's ingredients to the shopping list. The shopping list can also be
   saved as a recipe.
-- On refresh, re-queries only cached rows older than 30 days and updates both
-  the result and the cache date.
 
 ## Quick start
 
@@ -72,38 +73,37 @@ See `.env.example` for optional overrides.
 
 The **Recipes** tab stores each recipe as a name plus the same semi-formatted
 ingredient text the shopping list accepts. Recipes live in the `recipes` table
-in the same DuckDB file as the cache (`recipe_id`, `name`, `ingredients`,
-`created_at`, `updated_at`).
+in the same DuckDB file as the fetch snapshots (`recipe_id`, `name`,
+`ingredients`, `created_at`, `updated_at`).
 
 - **New recipe** opens the editor.
 - **Add to list** switches to the shopping tab and appends the recipe's
   ingredients to the current list (or starts a new list if it is empty).
 - **Save as recipe** on the shopping list opens the recipe editor prefilled
   with the current ingredient names.
-- Recipes are cached only in DuckDB; the shopping list's checked state and
+- Recipes are stored in DuckDB; the shopping list's checked state and
   quantities are still stored in browser `localStorage`.
 
 ## Comparing products
 
 Each live lookup saves the full `docs` list Safeway returned for that query in
-the cache row's `alternatives` JSON column. The UI adds a **Compare N** button
-when the search returned more than one product.
+the snapshot row's `alternatives` JSON column. The UI adds a **Compare N**
+button when the search returned more than one product.
 
-The comparison dialog shows every result Safeway returned, with product name,
-size, price, unit price, aisle/department, and stock. Rows are sorted by unit
-price ascending; products without a computable unit price go last. The matcher's
-current pick is highlighted as **Selected**. The number of candidates follows
-`SAFEWAY_SEARCH_ROWS` (default `8`); raise it for more brands per comparison.
+The comparison dialog shows every result Safeway returned, with a product
+thumbnail, name, size, price, unit price, aisle/department, and stock.
+Thumbnails can be clicked for the same full-size preview as the main item
+image. Rows are sorted by unit price ascending; products without a computable
+unit price go last. The matcher's current pick is highlighted as **Selected**.
+The number of candidates follows `SAFEWAY_SEARCH_ROWS` (default `8`); raise it
+for more brands per comparison.
 
-Cached rows created before the comparison feature was added have no
-alternatives and will not show a **Compare** button until their cache entry is
-refreshed. The app does not make extra requests for fresh cache rows, so wait
-for the entry to age past the TTL, run **Refresh cache** then, or force an
-immediate update with `scripts/search.py --force "ingredient"`.
+Because every lookup is live, comparisons always come from the current Safeway
+results; there is no stale-cache state to clear.
 
 ## Command-line scripts
 
-Use these if you want the sorting/cache behaviour without the UI:
+Use these if you want the aisle-sorting behaviour without the UI:
 
 ```bash
 # Sort a list; values can be passed as one quoted string
@@ -113,14 +113,14 @@ Use these if you want the sorting/cache behaviour without the UI:
 .venv/bin/python scripts/search.py --file list.txt
 cat list.txt | .venv/bin/python scripts/search.py --file -
 
-# Refresh cached rows older than CACHE_TTL_DAYS (default 30)
-.venv/bin/python scripts/refresh_cache.py
-
-# Inspect the cache
+# Inspect the last-fetch snapshot table
 .venv/bin/python scripts/cache_info.py
 ```
 
-`search.py --json` and `refresh_cache.py --json` print raw JSON for scripting.
+`search.py --json` prints raw JSON for scripting. `refresh_cache.py` remains as
+an optional maintenance command for re-fetching snapshot rows older than
+`CACHE_TTL_DAYS`; it is not needed for normal usage because the UI always
+fetches live.
 
 ## Tests
 
@@ -130,37 +130,34 @@ cat list.txt | .venv/bin/python scripts/search.py --file -
 
 The tests cover the Text2Shop parser port, aisle sorting, product matching,
 package-size normalisation, unit-price math (including `pricePer` fallbacks),
-comparison sorting and caching, DuckDB upserts/staleness, recipe CRUD and
-validation, the recipe JSON API, and the lookup/refresh service flow without
-hitting the network.
+comparison sorting and snapshot persistence, always-live lookups, DuckDB
+upserts, recipe CRUD and validation, and the recipe JSON API without hitting
+the network.
 
-## How the cache works
+## How the fetch snapshot works
 
 Each row is keyed by `store_id + normalised ingredient`, so `Milk`, `milk`, and
-`  MILK ` share one cache entry. The row also stores a canonical size quantity
-and unit (`size_quantity` / `size_unit`), the derived `price_per_unit` /
-`price_per_unit_label`, and an `alternatives` JSON list of the products
-Safeway returned, so cached results keep their per-ounce math and comparison
-options without a second Safeway request.
+`  MILK ` share one snapshot entry. The row stores the latest fetched product,
+a canonical size quantity and unit (`size_quantity` / `size_unit`), the derived
+`price_per_unit` / `price_per_unit_label`, an `alternatives` JSON list of the
+products Safeway returned, and `cached_at` (the most recent successful fetch
+time).
 
 The same DuckDB file also holds the `recipes` table. It is created
 automatically alongside `ingredient_cache`, so existing databases pick it up
 without a migration step.
 
-On a normal lookup:
+On every lookup:
 
-1. Fresh and stale cache entries are both used if they exist, so the UI opens
-   quickly and shows a **Stale** badge for anything older than the TTL.
-2. Ingredients with no cache entry are searched live and inserted.
-3. If a live search fails, the item is shown as an error (and is not cached).
+1. The app queries Safeway live for every ingredient.
+2. It upserts the latest product snapshot and sets `cached_at` to the current
+   time. The UI never reads these rows back during a lookup.
+3. If a live search fails, the item is shown as an error and the previous
+   snapshot/timestamp is left untouched.
 
-The refresh button / `refresh_cache.py`:
-
-1. Selects rows where `cached_at` is older than 30 days.
-2. Re-runs the live Safeway search for each one, sequentially, with a small
-   delay.
-3. Updates the cached result and `cached_at` on success.
-4. Leaves the old row untouched on failure so it can be retried next time.
+The optional `refresh_cache.py` command uses the same live fetch path to
+re-fetch snapshot rows older than `CACHE_TTL_DAYS`; it does not affect how the
+UI performs lookups.
 
 ## Sort order
 
@@ -184,7 +181,7 @@ LOCATION_ORDER=Bakery,Produce,Deli,Meat & Seafood
 | --- | --- | --- |
 | `SAFEWAY_STORE_URL` | your store | Local Safeway page used to resolve store id/address |
 | `SAFEWAY_STORE_ID` | resolved from page | Optional fallback store id |
-| `CACHE_TTL_DAYS` | `30` | Age at which cached rows are considered stale |
+| `CACHE_TTL_DAYS` | `30` | Snapshot age used by the optional `refresh_cache.py` maintenance script |
 | `LOCATION_ORDER` | `Produce,Bakery,Deli,Meat & Seafood,Seafood,Floral,Pharmacy` | Named department sort order |
 | `FARM_TO_TABLE_DB_PATH` | `data/cache.duckdb` | DuckDB file location |
 | `HOST` / `PORT` | `127.0.0.1` / `5000` | Local server binding |
@@ -204,8 +201,8 @@ LOCATION_ORDER=Bakery,Produce,Deli,Meat & Seafood
   requires the product name to share a meaningful token with the ingredient.
   It picks one product per ingredient automatically; the matched product name
   is always shown in the UI so you can spot a bad match.
-- Aisles and availability are store data and can change. Refresh stale entries
-  if something looks off.
+- Aisles and availability are store data and can change. Re-sort the list to
+  fetch fresh live results if something looks off.
 - This is a local personal tool, not affiliated with Safeway/Albertsons.
 
 ### Rate limiting
@@ -220,12 +217,12 @@ made 52 requests against store 1234:
 - Median latency was about 0.55 s; no 429/403 responses were seen
 
 The app still paces live searches with `SAFEWAY_REQUEST_DELAY_SECONDS=0.2`.
-Increase that value for large refreshes, or if Safeway starts throttling.
+Increase that value for large lists, or if Safeway starts throttling.
 
 ## Layout
 
 ```text
-app/          Flask API, DuckDB cache + recipes, Safeway search, parser, business logic
+app/          Flask API, DuckDB fetch snapshots + recipes, Safeway search, parser, business logic
 web/          Vanilla HTML/CSS/JS UI served by Flask
 scripts/      search, refresh, and cache-info CLI commands
 tests/        unittest suite
