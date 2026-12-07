@@ -153,6 +153,20 @@ LOCATION_ORDER=Bakery,Produce,Deli,Meat & Seafood
   if something looks off.
 - This is a local personal tool, not affiliated with Safeway/Albertsons.
 
+### Rate limiting
+
+The endpoint is fronted by Imperva/Akamai and does not advertise rate limits
+via `x-ratelimit-*` or `Retry-After` headers. A one-off probe on 2026-12-07
+made 52 requests against store 1234:
+
+- 20 sequential requests with 100 ms gaps — all HTTP 200
+- 12 concurrent requests — all HTTP 200
+- 20 sequential requests with no delay — all HTTP 200
+- Median latency was about 0.55 s; no 429/403 responses were seen
+
+The app still paces live searches with `SAFEWAY_REQUEST_DELAY_SECONDS=0.2`.
+Increase that value for large refreshes, or if Safeway starts throttling.
+
 ## Layout
 
 ```text
