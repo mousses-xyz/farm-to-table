@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#2f5d3a" />
+    <title>Farm to Table — Aisle Sorter</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">🌿</div>
+        <div>
+          <h1>Farm to Table</h1>
+          <p id="store-line" class="store-line">Loading store…</p>
+        </div>
+      </div>
+      <button id="refresh-btn" class="btn btn-light" type="button" disabled>
+        Refresh cache
+      </button>
+    </header>
+
+    <main class="page">
+      <section class="card input-card">
+        <div class="card-heading">
+          <div>
+            <h2>Your ingredient list</h2>
+            <p class="muted">
+              Paste the list however you have it. Commas, new lines, numbering,
+              and bullets all work.
+            </p>
+          </div>
+        </div>
+
+        <label class="sr-only" for="ingredients">Ingredients</label>
+        <textarea
+          id="ingredients"
+          class="text-input"
+          spellcheck="false"
+          placeholder="Milk, ground meat, parmesan
+Lasagna noodles
+Oregano
+
+or:
+
+1. Eggs
+2. Bread
+3. Butter"
+        ></textarea>
+
+        <div class="input-actions">
+          <button id="sort-btn" class="btn btn-primary" type="button" disabled>
+            Sort by aisle
+          </button>
+          <span id="parse-hint" class="hint">
+            Commas or new lines. List numbering and bullets are fine.
+          </span>
+        </div>
+      </section>
+
+      <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+
+      <section id="results" class="results" hidden>
+        <div id="summary" class="summary"></div>
+        <div id="groups" class="groups"></div>
+      </section>
+
+      <footer class="footer">
+        <p>
+          Results are cached in DuckDB. “Refresh cache” re-checks any cached
+          result older than 30 days.
+        </p>
+      </footer>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

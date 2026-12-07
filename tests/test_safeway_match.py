@@ -1,0 +1,101 @@
+import unittest
+
+from app import safeway
+from app.timeutil import utcnow
+
+
+class SafewayMatchTests(unittest.TestCase):
+    def test_build_query_strips_quantities_and_filler(self):
+        self.assertEqual(safeway.build_query("2 cups flour"), "flour")
+        self.assertEqual(safeway.build_query("fresh oregano"), "oregano")
+        self.assertEqual(safeway.build_query("ground meat"), "meat")
+        self.assertEqual(safeway.build_query("salt and pepper"), "salt pepper")
+        self.assertEqual(safeway.build_query("Milk"), "milk")
+
+    def test_choose_best_ignores_unrelated_results(self):
+        docs = [
+            {
+                "name": "Paper Towels",
+                "inventoryAvailable": "1",
+                "aisleLocation": "Aisle 13",
+            },
+            {
+                "name": "Lucerne Milk Whole 1 Gallon",
+                "inventoryAvailable": "1",
+                "aisleLocation": "Aisle 16",
+            },
+        ]
+        chosen = safeway.choose_best(docs, "milk")
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["name"], "Lucerne Milk Whole 1 Gallon")
+
+        self.assertIsNone(safeway.choose_best(docs, "asdfqwerzz"))
+
+    def test_choose_best_handles_plural_variants(self):
+        docs = [
+            {
+                "name": "Red Roma Tomato",
+                "inventoryAvailable": "1",
+                "aisleLocation": "Produce",
+            }
+        ]
+        chosen = safeway.choose_best(docs, "tomatoes")
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["name"], "Red Roma Tomato")
+
+    def test_in_stock_breaks_a_rank_tie(self):
+        docs = [
+            {
+                "name": "Test Milk",
+                "inventoryAvailable": "0",
+                "aisleLocation": "Aisle 16",
+            },
+            {
+                "name": "Test Milk",
+                "inventoryAvailable": "1",
+                "aisleLocation": "Aisle 16",
+            },
+        ]
+        chosen = safeway.choose_best(docs, "milk")
+        self.assertEqual(chosen["inventoryAvailable"], "1")
+
+    def test_to_row_maps_aisle_and_product_fields(self):
+        doc = {
+            "name": "Test Milk",
+            "pid": "123",
+            "upc": "000123",
+            "aisleName": "Milk & Cream|1_11_4",
+            "aisleLocation": "Aisle 16",
+            "departmentName": "Dairy, Eggs & Cheese",
+            "shelfName": "Milk",
+            "inventoryAvailable": "1",
+            "price": 2.5,
+            "labels": [{"labelName": "1 ga"}],
+            "imageUrl": "https://example.test/milk.jpg",
+        }
+        store = {"store_id": "1234", "url": "https://example.test/store"}
+        now = utcnow()
+
+        row = safeway.to_row(doc, "Milk", "milk", store, now)
+
+        self.assertEqual(row["status"], "found")
+        self.assertEqual(row["aisle"], "Aisle 16")
+        self.assertEqual(row["aisle_name"], "Milk & Cream")
+        self.assertEqual(row["department"], "Dairy, Eggs & Cheese")
+        self.assertEqual(row["shelf_name"], "Milk")
+        self.assertEqual(row["price"], 2.5)
+        self.assertEqual(row["size"], "1 ga")
+        self.assertTrue(row["in_stock"])
+        self.assertEqual(row["store_id"], "1234")
+        self.assertEqual(row["cached_at"], now)
+
+    def test_not_found_row_has_no_location(self):
+        store = {"store_id": "1234", "url": "https://example.test/store"}
+        row = safeway.not_found_row("Mystery", "mystery", store, utcnow())
+        self.assertEqual(row["status"], "not_found")
+        self.assertIsNone(row["aisle"])
+        self.assertIsNone(row["product_name"])
+
+
+if __name__ == "__main__":
+    unittest.main()

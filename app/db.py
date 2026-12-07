@@ -1,0 +1,182 @@
+"""DuckDB-backed cache for ingredient -> aisle lookups."""
+
+from __future__ import annotations
+
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import Any, Iterator
+
+import duckdb
+
+from . import config
+from .timeutil import utcnow
+
+_LOCK = threading.RLock()
+
+_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS ingredient_cache (
+    cache_key VARCHAR PRIMARY KEY,
+    ingredient VARCHAR NOT NULL,
+    query VARCHAR,
+    status VARCHAR NOT NULL,
+    product_name VARCHAR,
+    pid VARCHAR,
+    upc VARCHAR,
+    department VARCHAR,
+    aisle VARCHAR,
+    aisle_name VARCHAR,
+    shelf_name VARCHAR,
+    price DOUBLE,
+    size VARCHAR,
+    in_stock BOOLEAN,
+    image_url VARCHAR,
+    store_id VARCHAR NOT NULL,
+    store_url VARCHAR,
+    cached_at TIMESTAMP NOT NULL
+)
+"""
+
+# DuckDB 1.4.x refuses to update an indexed non-key column during an upsert,
+# and the cache stays small enough that a scan is effectively free. Drop the
+# old index as a migration for databases created by earlier versions.
+_DROP_INDEX_SQL = "DROP INDEX IF EXISTS idx_ingredient_cache_store_time"
+
+COLUMNS = [
+    "cache_key",
+    "ingredient",
+    "query",
+    "status",
+    "product_name",
+    "pid",
+    "upc",
+    "department",
+    "aisle",
+    "aisle_name",
+    "shelf_name",
+    "price",
+    "size",
+    "in_stock",
+    "image_url",
+    "store_id",
+    "store_url",
+    "cached_at",
+]
+
+
+@contextmanager
+def _connection() -> Iterator[duckdb.DuckDBPyConnection]:
+    config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect(str(config.DB_PATH))
+    try:
+        con.execute(_TABLE_SQL)
+        con.execute(_DROP_INDEX_SQL)
+        yield con
+    finally:
+        con.close()
+
+
+def _fetch_dicts(cursor: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    if cursor.description is None:
+        return []
+    columns = [column[0] for column in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def get_many(cache_keys: list[str]) -> dict[str, dict[str, Any]]:
+    if not cache_keys:
+        return {}
+
+    placeholders = ", ".join("?" for _ in cache_keys)
+    with _LOCK, _connection() as con:
+        cursor = con.execute(
+            f"SELECT * FROM ingredient_cache WHERE cache_key IN ({placeholders})",
+            cache_keys,
+        )
+        rows = _fetch_dicts(cursor)
+    return {row["cache_key"]: row for row in rows}
+
+
+def upsert(row: dict[str, Any]) -> None:
+    values = []
+    for column in COLUMNS:
+        value = row.get(column)
+        if column == "cached_at" and value is None:
+            value = utcnow()
+        values.append(value)
+
+    if values[COLUMNS.index("ingredient")] is None:
+        raise ValueError("ingredient is required")
+
+    placeholders = ", ".join("?" for _ in COLUMNS)
+    updates = ", ".join(
+        f"{column} = excluded.{column}" for column in COLUMNS if column != "cache_key"
+    )
+    sql = (
+        f"INSERT INTO ingredient_cache ({', '.join(COLUMNS)}) "
+        f"VALUES ({placeholders}) "
+        f"ON CONFLICT (cache_key) DO UPDATE SET {updates}"
+    )
+
+    with _LOCK, _connection() as con:
+        con.execute(sql, values)
+
+
+def stale_rows(store_id: str, ttl_days: int) -> list[dict[str, Any]]:
+    cutoff = utcnow() - timedelta(days=ttl_days)
+    with _LOCK, _connection() as con:
+        cursor = con.execute(
+            """
+            SELECT * FROM ingredient_cache
+            WHERE store_id = ? AND cached_at < ?
+            ORDER BY cached_at ASC, ingredient ASC
+            """,
+            [store_id, cutoff],
+        )
+        return _fetch_dicts(cursor)
+
+
+def stats(store_id: str, ttl_days: int) -> dict[str, Any]:
+    cutoff = utcnow() - timedelta(days=ttl_days)
+    with _LOCK, _connection() as con:
+        total, stale, oldest, newest = con.execute(
+            """
+            SELECT
+                count(*),
+                coalesce(sum(CASE WHEN cached_at < ? THEN 1 ELSE 0 END), 0),
+                min(cached_at),
+                max(cached_at)
+            FROM ingredient_cache
+            WHERE store_id = ?
+            """,
+            [cutoff, store_id],
+        ).fetchone()
+
+    return {
+        "total": int(total or 0),
+        "stale": int(stale or 0),
+        "oldest_cached_at": oldest,
+        "newest_cached_at": newest,
+    }
+
+
+def all_rows(store_id: str | None = None) -> list[dict[str, Any]]:
+    with _LOCK, _connection() as con:
+        if store_id:
+            cursor = con.execute(
+                "SELECT * FROM ingredient_cache WHERE store_id = ? ORDER BY cached_at ASC",
+                [store_id],
+            )
+        else:
+            cursor = con.execute(
+                "SELECT * FROM ingredient_cache ORDER BY cached_at ASC"
+            )
+        return _fetch_dicts(cursor)
+
+
+def clear(store_id: str | None = None) -> None:
+    with _LOCK, _connection() as con:
+        if store_id:
+            con.execute("DELETE FROM ingredient_cache WHERE store_id = ?", [store_id])
+        else:
+            con.execute("DELETE FROM ingredient_cache")
