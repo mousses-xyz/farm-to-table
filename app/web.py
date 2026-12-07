@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from . import config, safeway, service
+from . import config, recipes, safeway, service
 
 
 def create_app() -> Flask:
@@ -85,6 +85,51 @@ def create_app() -> Flask:
         except Exception:  # pragma: no cover - defensive
             app.logger.exception("Could not read cache stats")
             return jsonify({"error": "Unexpected server error while reading cache stats."}), 500
+
+    @app.get("/api/recipes")
+    def list_recipes():
+        try:
+            return jsonify({"recipes": recipes.list_recipes()})
+        except Exception:  # pragma: no cover - defensive
+            app.logger.exception("Could not read recipes")
+            return jsonify({"error": "Unexpected server error while reading recipes."}), 500
+
+    @app.post("/api/recipes")
+    def create_recipe():
+        payload = request.get_json(silent=True)
+        try:
+            recipe = recipes.create_recipe(payload)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception:  # pragma: no cover - defensive
+            app.logger.exception("Could not save recipe")
+            return jsonify({"error": "Unexpected server error while saving recipe."}), 500
+        return jsonify({"recipe": recipe}), 201
+
+    @app.put("/api/recipes/<recipe_id>")
+    def update_recipe(recipe_id: str):
+        payload = request.get_json(silent=True)
+        try:
+            recipe = recipes.update_recipe(recipe_id, payload)
+        except recipes.RecipeNotFound:
+            return jsonify({"error": "Recipe not found."}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception:  # pragma: no cover - defensive
+            app.logger.exception("Could not update recipe")
+            return jsonify({"error": "Unexpected server error while updating recipe."}), 500
+        return jsonify({"recipe": recipe})
+
+    @app.delete("/api/recipes/<recipe_id>")
+    def delete_recipe(recipe_id: str):
+        try:
+            recipes.delete_recipe(recipe_id)
+        except recipes.RecipeNotFound:
+            return jsonify({"error": "Recipe not found."}), 404
+        except Exception:  # pragma: no cover - defensive
+            app.logger.exception("Could not delete recipe")
+            return jsonify({"error": "Unexpected server error while deleting recipe."}), 500
+        return jsonify({"deleted": True, "recipe_id": recipe_id})
 
     @app.get("/api/health")
     def health():

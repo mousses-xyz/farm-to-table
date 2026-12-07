@@ -5,7 +5,9 @@ at your Safeway store, then sorts the list by physical aisle (with ingredient
 name as the secondary sort). Results are cached in DuckDB so repeat lookups
 are instant, and a **Refresh cache** button re-checks anything older than 30
 days. The checklist works like Text2Shop: check items off as you shop, add
-more, remove individual items, or clear checked/all.
+more, adjust quantities, remove individual items, or clear checked/all. A
+separate **Recipes** tab stores reusable ingredient lists in DuckDB and can
+add them to the shopping list.
 
 ## What it does
 
@@ -26,6 +28,14 @@ more, remove individual items, or clear checked/all.
 - Supports checking items off, adding more, removing individual items, clearing
   checked items, and clearing the whole list. Checklist state is saved in
   `localStorage`.
+- Each item has a quantity stepper. `+`/`−` change the count without another
+  Safeway request; when the count is 1 the `−` becomes a trash can that removes
+  the item. The summary shows an estimated total and each row shows its line
+  total when quantity is above 1.
+- Saves reusable recipes (name + semi-formatted ingredients) in a DuckDB
+  `recipes` table. The **Recipes** tab can create, edit, delete, and add a
+  recipe's ingredients to the shopping list. The shopping list can also be
+  saved as a recipe.
 - On refresh, re-queries only cached rows older than 30 days and updates both
   the result and the cache date.
 
@@ -51,6 +61,21 @@ SAFEWAY_STORE_URL=https://local.safeway.com/safeway/xx/your-city/your-store.html
 
 The store id (`1234`) and address are resolved from that page automatically.
 See `.env.example` for optional overrides.
+
+## Recipes
+
+The **Recipes** tab stores each recipe as a name plus the same semi-formatted
+ingredient text the shopping list accepts. Recipes live in the `recipes` table
+in the same DuckDB file as the cache (`recipe_id`, `name`, `ingredients`,
+`created_at`, `updated_at`).
+
+- **New recipe** opens the editor.
+- **Add to list** switches to the shopping tab and appends the recipe's
+  ingredients to the current list (or starts a new list if it is empty).
+- **Save as recipe** on the shopping list opens the recipe editor prefilled
+  with the current ingredient names.
+- Recipes are cached only in DuckDB; the shopping list's checked state and
+  quantities are still stored in browser `localStorage`.
 
 ## Command-line scripts
 
@@ -81,8 +106,8 @@ cat list.txt | .venv/bin/python scripts/search.py --file -
 
 The tests cover the Text2Shop parser port, aisle sorting, product matching,
 package-size normalisation, unit-price math (including `pricePer` fallbacks),
-DuckDB upserts/staleness, and the lookup/refresh service flow without hitting
-the network.
+DuckDB upserts/staleness, recipe CRUD and validation, the recipe JSON API, and
+the lookup/refresh service flow without hitting the network.
 
 ## How the cache works
 
@@ -91,6 +116,10 @@ Each row is keyed by `store_id + normalised ingredient`, so `Milk`, `milk`, and
 and unit (`size_quantity` / `size_unit`) and the derived `price_per_unit` /
 `price_per_unit_label`, so cached results keep their per-ounce math without a
 second Safeway request.
+
+The same DuckDB file also holds the `recipes` table. It is created
+automatically alongside `ingredient_cache`, so existing databases pick it up
+without a migration step.
 
 On a normal lookup:
 
@@ -170,7 +199,7 @@ Increase that value for large refreshes, or if Safeway starts throttling.
 ## Layout
 
 ```text
-app/          Flask API, DuckDB cache, Safeway search, parser, business logic
+app/          Flask API, DuckDB cache + recipes, Safeway search, parser, business logic
 web/          Vanilla HTML/CSS/JS UI served by Flask
 scripts/      search, refresh, and cache-info CLI commands
 tests/        unittest suite

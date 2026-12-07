@@ -53,6 +53,24 @@ _MIGRATIONS = [
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit_label VARCHAR",
 ]
 
+_RECIPES_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS recipes (
+    recipe_id VARCHAR PRIMARY KEY,
+    name VARCHAR NOT NULL,
+    ingredients VARCHAR NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL
+)
+"""
+
+RECIPE_COLUMNS = [
+    "recipe_id",
+    "name",
+    "ingredients",
+    "created_at",
+    "updated_at",
+]
+
 COLUMNS = [
     "cache_key",
     "ingredient",
@@ -88,6 +106,7 @@ def _connection() -> Iterator[duckdb.DuckDBPyConnection]:
         con.execute(_DROP_INDEX_SQL)
         for statement in _MIGRATIONS:
             con.execute(statement)
+        con.execute(_RECIPES_TABLE_SQL)
         yield con
     finally:
         con.close()
@@ -197,3 +216,58 @@ def clear(store_id: str | None = None) -> None:
             con.execute("DELETE FROM ingredient_cache WHERE store_id = ?", [store_id])
         else:
             con.execute("DELETE FROM ingredient_cache")
+
+
+def list_recipes() -> list[dict[str, Any]]:
+    with _LOCK, _connection() as con:
+        cursor = con.execute(
+            "SELECT * FROM recipes ORDER BY lower(name) ASC, name ASC"
+        )
+        return _fetch_dicts(cursor)
+
+
+def get_recipe(recipe_id: str) -> dict[str, Any] | None:
+    with _LOCK, _connection() as con:
+        cursor = con.execute(
+            "SELECT * FROM recipes WHERE recipe_id = ?",
+            [recipe_id],
+        )
+        rows = _fetch_dicts(cursor)
+    return rows[0] if rows else None
+
+
+def save_recipe(row: dict[str, Any]) -> None:
+    values = [row.get(column) for column in RECIPE_COLUMNS]
+    if not values[RECIPE_COLUMNS.index("recipe_id")]:
+        raise ValueError("recipe_id is required")
+    if not values[RECIPE_COLUMNS.index("name")]:
+        raise ValueError("name is required")
+    if not values[RECIPE_COLUMNS.index("ingredients")]:
+        raise ValueError("ingredients are required")
+
+    placeholders = ", ".join("?" for _ in RECIPE_COLUMNS)
+    updates = ", ".join(
+        f"{column} = excluded.{column}"
+        for column in RECIPE_COLUMNS
+        if column != "recipe_id"
+    )
+    sql = (
+        f"INSERT INTO recipes ({', '.join(RECIPE_COLUMNS)}) "
+        f"VALUES ({placeholders}) "
+        f"ON CONFLICT (recipe_id) DO UPDATE SET {updates}"
+    )
+
+    with _LOCK, _connection() as con:
+        con.execute(sql, values)
+
+
+def delete_recipe(recipe_id: str) -> bool:
+    with _LOCK, _connection() as con:
+        existing = con.execute(
+            "SELECT 1 FROM recipes WHERE recipe_id = ?",
+            [recipe_id],
+        ).fetchone()
+        if existing is None:
+            return False
+        con.execute("DELETE FROM recipes WHERE recipe_id = ?", [recipe_id])
+        return True

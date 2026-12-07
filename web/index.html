@@ -25,23 +25,52 @@
     </header>
 
     <main class="page">
-      <section id="input-card" class="card input-card">
-        <div class="card-heading">
-          <div>
-            <h2>Your ingredient list</h2>
-            <p class="muted">
-              Paste the list however you have it. Commas, new lines, numbering,
-              and bullets all work.
-            </p>
-          </div>
-        </div>
+      <div class="tab-bar" role="tablist" aria-label="Sections">
+        <button
+          id="tab-shopping"
+          class="tab is-active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="shopping-panel"
+        >
+          Shopping list
+        </button>
+        <button
+          id="tab-recipes"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="recipes-panel"
+        >
+          Recipes
+        </button>
+      </div>
 
-        <label class="sr-only" for="ingredients">Ingredients</label>
-        <textarea
-          id="ingredients"
-          class="text-input"
-          spellcheck="false"
-          placeholder="Milk, ground meat, parmesan
+      <section
+        id="shopping-panel"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-shopping"
+      >
+        <section id="input-card" class="card input-card">
+          <div class="card-heading">
+            <div>
+              <h2>Your ingredient list</h2>
+              <p class="muted">
+                Paste the list however you have it. Commas, new lines, numbering,
+                and bullets all work.
+              </p>
+            </div>
+          </div>
+
+          <label class="sr-only" for="ingredients">Ingredients</label>
+          <textarea
+            id="ingredients"
+            class="text-input"
+            spellcheck="false"
+            placeholder="Milk, ground meat, parmesan
 Lasagna noodles
 Oregano
 
@@ -50,48 +79,150 @@ or:
 1. Eggs
 2. Bread
 3. Butter"
-        ></textarea>
+          ></textarea>
 
-        <div class="input-actions">
-          <button id="sort-btn" class="btn btn-primary" type="button" disabled>
-            Sort by aisle
-          </button>
-          <span id="parse-hint" class="hint">
-            Commas or new lines. List numbering and bullets are fine.
-          </span>
-        </div>
+          <div class="input-actions">
+            <button id="sort-btn" class="btn btn-primary" type="button" disabled>
+              Sort by aisle
+            </button>
+            <span id="parse-hint" class="hint">
+              Commas or new lines. List numbering and bullets are fine.
+            </span>
+          </div>
+        </section>
+
+        <div
+          id="status"
+          class="status"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></div>
+
+        <section id="results" class="results" hidden>
+          <div id="summary" class="summary"></div>
+          <div id="groups" class="groups"></div>
+
+          <div id="list-actions" class="list-actions" hidden>
+            <button id="save-recipe-btn" class="btn btn-secondary" type="button">
+              Save as recipe
+            </button>
+            <button id="add-more-btn" class="btn btn-secondary" type="button">
+              Add more
+            </button>
+            <button
+              id="clear-checked-btn"
+              class="btn btn-secondary"
+              type="button"
+            >
+              Clear checked
+            </button>
+            <button id="clear-all-btn" class="btn btn-danger" type="button">
+              Clear all
+            </button>
+          </div>
+        </section>
       </section>
 
-      <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+      <section
+        id="recipes-panel"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-recipes"
+        hidden
+      >
+        <section class="card recipes-card">
+          <div class="card-heading recipes-heading">
+            <div>
+              <h2>Recipes</h2>
+              <p class="muted">
+                Save ingredient lists you cook often, then add one to the
+                shopping list in a click.
+              </p>
+            </div>
+            <button id="new-recipe-btn" class="btn btn-primary" type="button">
+              New recipe
+            </button>
+          </div>
 
-      <section id="results" class="results" hidden>
-        <div id="summary" class="summary"></div>
-        <div id="groups" class="groups"></div>
+          <form id="recipe-form" class="recipe-form" hidden>
+            <h3 id="recipe-form-title">New recipe</h3>
+            <input id="recipe-id" type="hidden" />
+            <label class="field-label" for="recipe-name">Recipe name</label>
+            <input
+              id="recipe-name"
+              class="text-field"
+              type="text"
+              maxlength="120"
+              autocomplete="off"
+              placeholder="Sunday lasagna"
+            />
+            <label class="field-label" for="recipe-ingredients"
+              >Ingredients</label
+            >
+            <textarea
+              id="recipe-ingredients"
+              class="text-input recipe-textarea"
+              spellcheck="false"
+              placeholder="Lasagna noodles
+Ground beef
+Parmesan
+Marinara"
+            ></textarea>
+            <div class="input-actions">
+              <button
+                id="recipe-save-btn"
+                class="btn btn-primary"
+                type="submit"
+              >
+                Save recipe
+              </button>
+              <button
+                id="recipe-cancel-btn"
+                class="btn btn-secondary"
+                type="button"
+              >
+                Cancel
+              </button>
+              <span id="recipe-form-hint" class="hint">
+                One ingredient per line or comma separated.
+              </span>
+            </div>
+          </form>
 
-        <div id="list-actions" class="list-actions" hidden>
-          <button id="add-more-btn" class="btn btn-secondary" type="button">
-            Add more
-          </button>
-          <button id="clear-checked-btn" class="btn btn-secondary" type="button">
-            Clear checked
-          </button>
-          <button id="clear-all-btn" class="btn btn-danger" type="button">
-            Clear all
-          </button>
-        </div>
+          <div
+            id="recipes-status"
+            class="status"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
+
+          <div id="recipe-list" class="recipe-list"></div>
+          <p id="recipes-empty" class="empty-state" hidden>
+            No recipes saved yet. Create one here, or sort a shopping list and
+            choose “Save as recipe”.
+          </p>
+        </section>
       </section>
 
       <footer class="footer">
         <p>
-          Check items off as you shop. Results and checkmarks are saved in your
-          browser; prices and aisles are cached in DuckDB. “Refresh cache”
-          re-checks any cached result older than 30 days.
+          Check items off as you shop and adjust quantities with the +/−
+          controls. Results and checkmarks are saved in your browser; prices and
+          aisles are cached in DuckDB. “Refresh cache” re-checks any cached
+          result older than 30 days.
         </p>
       </footer>
     </main>
 
     <div id="modal-overlay" class="modal-overlay" hidden>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-message">
+      <div
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-message"
+      >
         <p id="modal-message" class="modal-message"></p>
         <div class="modal-actions">
           <button id="modal-cancel" class="btn btn-secondary" type="button">
