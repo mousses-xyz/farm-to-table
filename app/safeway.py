@@ -381,19 +381,84 @@ def _as_float(value: Any) -> float | None:
         return None
 
 
+def _product_size_fields(
+    doc: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    size_info = size_math.size_from_doc(doc)
+    unit_price = size_math.price_per_unit_from_doc(doc, size_info)
+    size_label = (size_info or {}).get("label") or _fallback_label(doc)
+    return size_info, unit_price, size_label
+
+
+def product_option(doc: dict[str, Any]) -> dict[str, Any]:
+    """A compact, comparable view of one Safeway search result."""
+    aisle_name_raw = doc.get("aisleName") or ""
+    aisle_name = aisle_name_raw.split("|", 1)[0].strip() or None
+    size_info, unit_price, size_label = _product_size_fields(doc)
+
+    return {
+        "pid": doc.get("pid") or doc.get("id"),
+        "upc": doc.get("upc"),
+        "product_name": doc.get("name"),
+        "department": doc.get("departmentName"),
+        "aisle": doc.get("aisleLocation"),
+        "aisle_name": aisle_name,
+        "shelf_name": doc.get("shelfName"),
+        "price": _as_float(doc.get("price")),
+        "size": size_label,
+        "size_quantity": (size_info or {}).get("quantity"),
+        "size_unit": (size_info or {}).get("unit"),
+        "price_per_unit": (unit_price or {}).get("value"),
+        "price_per_unit_label": (unit_price or {}).get("label"),
+        "price_per_unit_display": size_math.format_unit_price(
+            (unit_price or {}).get("value"),
+            (unit_price or {}).get("label"),
+        ),
+        "in_stock": str(doc.get("inventoryAvailable")) == "1",
+        "image_url": doc.get("imageUrl"),
+    }
+
+
+def build_alternatives(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Turn the store's search results into price-comparable alternatives.
+
+    Everything Safeway returned is kept. Products without a computable unit
+    price sort last, then by total price and name.
+    """
+    options = [
+        product_option(doc)
+        for doc in docs
+        if isinstance(doc, dict) and doc.get("name")
+    ]
+
+    def sort_key(option: dict[str, Any]):
+        unit_price = option.get("price_per_unit")
+        price = option.get("price")
+        name = (option.get("product_name") or "").casefold()
+        if unit_price is None:
+            return (
+                1,
+                float("inf"),
+                price if price is not None else float("inf"),
+                name,
+            )
+        return (0, unit_price, price if price is not None else float("inf"), name)
+
+    return sorted(options, key=sort_key)
+
+
 def to_row(
     doc: dict[str, Any],
     ingredient: str,
     query: str,
     store: dict[str, Any],
     cached_at: datetime,
+    alternatives: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     aisle_name_raw = doc.get("aisleName") or ""
     aisle_name = aisle_name_raw.split("|", 1)[0].strip() or None
 
-    size_info = size_math.size_from_doc(doc)
-    unit_price = size_math.price_per_unit_from_doc(doc, size_info)
-    size_label = (size_info or {}).get("label") or _fallback_label(doc)
+    size_info, unit_price, size_label = _product_size_fields(doc)
 
     return {
         "ingredient": ingredient,
@@ -412,6 +477,9 @@ def to_row(
         "size_unit": (size_info or {}).get("unit"),
         "price_per_unit": (unit_price or {}).get("value"),
         "price_per_unit_label": (unit_price or {}).get("label"),
+        "alternatives": json.dumps(
+            alternatives or [], ensure_ascii=False, separators=(",", ":")
+        ),
         "in_stock": str(doc.get("inventoryAvailable")) == "1",
         "image_url": doc.get("imageUrl"),
         "store_id": str(store["store_id"]),
@@ -443,6 +511,7 @@ def not_found_row(
         "size_unit": None,
         "price_per_unit": None,
         "price_per_unit_label": None,
+        "alternatives": "[]",
         "in_stock": None,
         "image_url": None,
         "store_id": str(store["store_id"]),

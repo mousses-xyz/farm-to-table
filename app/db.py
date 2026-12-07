@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS ingredient_cache (
     size_unit VARCHAR,
     price_per_unit DOUBLE,
     price_per_unit_label VARCHAR,
+    alternatives VARCHAR,
     in_stock BOOLEAN,
     image_url VARCHAR,
     store_id VARCHAR NOT NULL,
@@ -51,6 +52,7 @@ _MIGRATIONS = [
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS size_unit VARCHAR",
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit DOUBLE",
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit_label VARCHAR",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS alternatives VARCHAR",
 ]
 
 _RECIPES_TABLE_SQL = """
@@ -89,6 +91,7 @@ COLUMNS = [
     "size_unit",
     "price_per_unit",
     "price_per_unit_label",
+    "alternatives",
     "in_stock",
     "image_url",
     "store_id",

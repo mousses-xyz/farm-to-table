@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from app import safeway
@@ -91,9 +92,60 @@ class SafewayMatchTests(unittest.TestCase):
         self.assertEqual(row["size_unit"], "fl_oz")
         self.assertAlmostEqual(row["price_per_unit"], 2.5 / 128)
         self.assertEqual(row["price_per_unit_label"], "$/fl oz")
+        self.assertEqual(json.loads(row["alternatives"]), [])
         self.assertTrue(row["in_stock"])
         self.assertEqual(row["store_id"], "1234")
         self.assertEqual(row["cached_at"], now)
+
+    def test_to_row_serializes_alternatives(self):
+        doc = {
+            "name": "Test Milk",
+            "price": 2.5,
+            "dispItemSizeQty": "1.0",
+            "dispUnitOfMeasure": "GA",
+        }
+        store = {"store_id": "1234", "url": "https://example.test/store"}
+        alternatives = [{"product_name": "Other Milk", "price_per_unit": 0.02}]
+
+        row = safeway.to_row(
+            doc, "Milk", "milk", store, utcnow(), alternatives=alternatives
+        )
+
+        self.assertEqual(json.loads(row["alternatives"]), alternatives)
+
+    def test_build_alternatives_sorts_by_unit_price(self):
+        docs = [
+            {
+                "name": "Brand A Salami - 7 Oz",
+                "price": 7.0,
+                "itemSizeQty": "7",
+                "unitOfMeasure": "OZ",
+                "inventoryAvailable": "1",
+            },
+            {
+                "name": "Brand B Salami - 10 Oz",
+                "price": 8.0,
+                "itemSizeQty": "10",
+                "unitOfMeasure": "OZ",
+                "inventoryAvailable": "1",
+            },
+            {
+                "name": "Mystery Salami",
+                "price": 2.99,
+                "inventoryAvailable": "0",
+            },
+        ]
+
+        options = safeway.build_alternatives(docs)
+
+        self.assertEqual(len(options), 3)
+        self.assertEqual(
+            [option["product_name"] for option in options],
+            ["Brand B Salami - 10 Oz", "Brand A Salami - 7 Oz", "Mystery Salami"],
+        )
+        self.assertAlmostEqual(options[0]["price_per_unit"], 0.8)
+        self.assertEqual(options[0]["price_per_unit_display"], "$0.800/oz")
+        self.assertIsNone(options[-1]["price_per_unit"])
 
     def test_not_found_row_has_no_location(self):
         store = {"store_id": "1234", "url": "https://example.test/store"}

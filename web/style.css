@@ -650,6 +650,36 @@ textarea {
   text-align: center;
 }
 
+.item-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: 0 0 auto;
+  gap: 0.35rem;
+}
+
+.compare-btn {
+  padding: 0.35rem 0.7rem;
+  color: var(--green-dark);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.compare-btn:hover {
+  background: var(--green-soft);
+  border-color: #cfdec8;
+}
+
+.compare-btn:focus-visible {
+  outline: 2px solid rgba(47, 93, 58, 0.35);
+  outline-offset: 1px;
+}
+
 /* List actions */
 .list-actions {
   display: flex;
@@ -703,6 +733,105 @@ textarea {
 
 .modal-actions .btn {
   flex: 1;
+}
+
+/* Product comparison */
+.compare-modal {
+  width: min(820px, 100%);
+  max-height: min(760px, 88vh);
+  overflow: auto;
+}
+
+.compare-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.compare-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.compare-close {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.compare-close:hover {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.compare-close:focus-visible {
+  outline: 2px solid rgba(47, 93, 58, 0.35);
+  outline-offset: 1px;
+}
+
+.compare-scroll {
+  overflow-x: auto;
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.compare-table th {
+  padding: 0.5rem 0.6rem;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.compare-table td {
+  padding: 0.65rem 0.6rem;
+  border-bottom: 1px solid #eee9dd;
+  vertical-align: top;
+}
+
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.compare-table tbody tr.is-selected {
+  background: var(--green-soft);
+}
+
+.compare-product {
+  min-width: 220px;
+}
+
+.compare-name {
+  font-weight: 650;
+}
+
+.compare-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+
+.compare-unit {
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  white-space: nowrap;
 }
 
 @keyframes fadeIn {
@@ -917,8 +1046,12 @@ textarea {
     height: 44px;
   }
 
-  .item-controls {
+  .item-side {
     margin-left: auto;
+  }
+
+  .compare-product {
+    min-width: 180px;
   }
 
   .list-actions {

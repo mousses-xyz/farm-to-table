@@ -19,6 +19,11 @@ const els = {
   modalMessage: document.getElementById("modal-message"),
   modalCancel: document.getElementById("modal-cancel"),
   modalConfirm: document.getElementById("modal-confirm"),
+  compareOverlay: document.getElementById("compare-overlay"),
+  compareTitle: document.getElementById("compare-title"),
+  compareSubtitle: document.getElementById("compare-subtitle"),
+  compareBody: document.getElementById("compare-body"),
+  compareClose: document.getElementById("compare-close"),
   tabShopping: document.getElementById("tab-shopping"),
   tabRecipes: document.getElementById("tab-recipes"),
   shoppingPanel: document.getElementById("shopping-panel"),
@@ -418,6 +423,147 @@ function setStepperIcon(target, kind) {
   target.replaceChildren(makeIcon(kind));
 }
 
+function numericOrNull(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function compareSort(left, right) {
+  const leftUnit = numericOrNull(left.price_per_unit);
+  const rightUnit = numericOrNull(right.price_per_unit);
+  if (leftUnit === null && rightUnit !== null) return 1;
+  if (leftUnit !== null && rightUnit === null) return -1;
+  if (leftUnit !== null && rightUnit !== null && leftUnit !== rightUnit) {
+    return leftUnit - rightUnit;
+  }
+
+  const leftPrice = numericOrNull(left.price);
+  const rightPrice = numericOrNull(right.price);
+  if (leftPrice === null && rightPrice !== null) return 1;
+  if (leftPrice !== null && rightPrice === null) return -1;
+  if (leftPrice !== null && rightPrice !== null && leftPrice !== rightPrice) {
+    return leftPrice - rightPrice;
+  }
+
+  return String(left.product_name || "").localeCompare(
+    String(right.product_name || "")
+  );
+}
+
+function openCompare(item) {
+  const alternatives = Array.isArray(item.alternatives)
+    ? [...item.alternatives]
+    : [];
+  if (alternatives.length === 0) return;
+
+  alternatives.sort(compareSort);
+  const selectedPid = item.pid === null || item.pid === undefined
+    ? null
+    : String(item.pid);
+
+  els.compareTitle.textContent = `Compare ${item.ingredient}`;
+  els.compareSubtitle.textContent = `${alternatives.length} Safeway search ${plural(
+    alternatives.length,
+    "result"
+  )} · sorted by price per unit, lowest first`;
+  els.compareBody.replaceChildren();
+
+  const scroll = text("div", "compare-scroll");
+  const table = document.createElement("table");
+  table.className = "compare-table";
+
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const label of [
+    "Product",
+    "Size",
+    "Price",
+    "Unit price",
+    "Location",
+    "Stock",
+  ]) {
+    headRow.append(text("th", "", label));
+  }
+  head.append(headRow);
+
+  const body = document.createElement("tbody");
+  const lowestIndex = alternatives.findIndex(
+    (option) => numericOrNull(option.price_per_unit) !== null
+  );
+
+  alternatives.forEach((option, index) => {
+    const row = document.createElement("tr");
+    const optionPid =
+      option.pid === null || option.pid === undefined
+        ? null
+        : String(option.pid);
+    const selected = selectedPid !== null && optionPid === selectedPid;
+    if (selected) row.classList.add("is-selected");
+
+    const productCell = document.createElement("td");
+    productCell.className = "compare-product";
+    productCell.append(
+      text("span", "compare-name", option.product_name || "Unnamed product")
+    );
+
+    const badges = text("div", "compare-badges");
+    if (selected) badges.append(chip("Selected", "good"));
+    if (index === lowestIndex) badges.append(chip("Lowest unit price", "good"));
+    if (badges.childElementCount > 0) productCell.append(badges);
+    row.append(productCell);
+
+    row.append(text("td", "", option.size || "—"));
+    row.append(
+      text(
+        "td",
+        "",
+        typeof option.price === "number" ? `$${option.price.toFixed(2)}` : "—"
+      )
+    );
+    row.append(
+      text("td", "compare-unit", option.price_per_unit_display || "—")
+    );
+
+    const locations = [];
+    for (const value of [option.aisle, option.department]) {
+      if (
+        value &&
+        !locations.some(
+          (existing) =>
+            String(existing).toLowerCase() === String(value).toLowerCase()
+        )
+      ) {
+        locations.push(value);
+      }
+    }
+    row.append(text("td", "", locations.join(" · ") || "—"));
+    row.append(
+      text(
+        "td",
+        "",
+        option.in_stock === true
+          ? "In stock"
+          : option.in_stock === false
+            ? "Out of stock"
+            : "—"
+      )
+    );
+
+    body.append(row);
+  });
+
+  table.append(head, body);
+  scroll.append(table);
+  els.compareBody.append(scroll);
+  els.compareOverlay.hidden = false;
+  els.compareClose.focus();
+}
+
+function closeCompare() {
+  els.compareOverlay.hidden = true;
+  els.compareBody.replaceChildren();
+}
+
 function renderItem(item) {
   const article = text("article", "item");
   if (item.checked) article.classList.add("checked");
@@ -568,7 +714,23 @@ function renderItem(item) {
     updateActions();
   });
 
-  article.append(controls);
+  const side = text("div", "item-side");
+  const alternatives = Array.isArray(item.alternatives)
+    ? item.alternatives
+    : [];
+  if (item.status === "found" && alternatives.length > 1) {
+    const compare = button("compare-btn", `Compare ${alternatives.length}`);
+    compare.title = `Compare ${alternatives.length} options from Safeway`;
+    compare.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openCompare(item);
+    });
+    side.append(compare);
+  }
+
+  side.append(controls);
+  article.append(side);
   paintQuantity();
 
   return article;
@@ -1166,8 +1328,17 @@ function init() {
   els.modalOverlay.addEventListener("click", (event) => {
     if (event.target === els.modalOverlay) closeConfirm();
   });
+  els.compareClose.addEventListener("click", closeCompare);
+  els.compareOverlay.addEventListener("click", (event) => {
+    if (event.target === els.compareOverlay) closeCompare();
+  });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !els.modalOverlay.hidden) closeConfirm();
+    if (event.key !== "Escape") return;
+    if (!els.compareOverlay.hidden) {
+      closeCompare();
+      return;
+    }
+    if (!els.modalOverlay.hidden) closeConfirm();
   });
 
   els.tabShopping.addEventListener("click", () => switchTab("shopping"));

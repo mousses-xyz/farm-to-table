@@ -22,8 +22,12 @@ add them to the shopping list.
   availability.
 - Normalises package sizes (oz/lb/gal/fl oz/ct) and calculates a unit price:
   `$/oz` for weight, `$/fl oz` for liquids, and `$/ct` or `$/ea` for counts.
+- Keeps the store's complete search result set for each ingredient. When more
+  than one product comes back, the item shows a **Compare** button with a
+  side-by-side table of brands/products sorted by price per unit (lowest
+  first). Everything in that table comes directly from the Safeway search.
 - Caches every result in `data/cache.duckdb` with a `cached_at` timestamp plus
-  the structured size and unit-price fields.
+  the structured size, unit-price, and comparison fields.
 - Sorts by store location first, then ingredient name.
 - Supports checking items off, adding more, removing individual items, clearing
   checked items, and clearing the whole list. Checklist state is saved in
@@ -77,6 +81,24 @@ in the same DuckDB file as the cache (`recipe_id`, `name`, `ingredients`,
 - Recipes are cached only in DuckDB; the shopping list's checked state and
   quantities are still stored in browser `localStorage`.
 
+## Comparing products
+
+Each live lookup saves the full `docs` list Safeway returned for that query in
+the cache row's `alternatives` JSON column. The UI adds a **Compare N** button
+when the search returned more than one product.
+
+The comparison dialog shows every result Safeway returned, with product name,
+size, price, unit price, aisle/department, and stock. Rows are sorted by unit
+price ascending; products without a computable unit price go last. The matcher's
+current pick is highlighted as **Selected**. The number of candidates follows
+`SAFEWAY_SEARCH_ROWS` (default `8`); raise it for more brands per comparison.
+
+Cached rows created before the comparison feature was added have no
+alternatives and will not show a **Compare** button until their cache entry is
+refreshed. The app does not make extra requests for fresh cache rows, so wait
+for the entry to age past the TTL, run **Refresh cache** then, or force an
+immediate update with `scripts/search.py --force "ingredient"`.
+
 ## Command-line scripts
 
 Use these if you want the sorting/cache behaviour without the UI:
@@ -106,16 +128,18 @@ cat list.txt | .venv/bin/python scripts/search.py --file -
 
 The tests cover the Text2Shop parser port, aisle sorting, product matching,
 package-size normalisation, unit-price math (including `pricePer` fallbacks),
-DuckDB upserts/staleness, recipe CRUD and validation, the recipe JSON API, and
-the lookup/refresh service flow without hitting the network.
+comparison sorting and caching, DuckDB upserts/staleness, recipe CRUD and
+validation, the recipe JSON API, and the lookup/refresh service flow without
+hitting the network.
 
 ## How the cache works
 
 Each row is keyed by `store_id + normalised ingredient`, so `Milk`, `milk`, and
 `  MILK ` share one cache entry. The row also stores a canonical size quantity
-and unit (`size_quantity` / `size_unit`) and the derived `price_per_unit` /
-`price_per_unit_label`, so cached results keep their per-ounce math without a
-second Safeway request.
+and unit (`size_quantity` / `size_unit`), the derived `price_per_unit` /
+`price_per_unit_label`, and an `alternatives` JSON list of the products
+Safeway returned, so cached results keep their per-ounce math and comparison
+options without a second Safeway request.
 
 The same DuckDB file also holds the `recipes` table. It is created
 automatically alongside `ingredient_cache`, so existing databases pick it up

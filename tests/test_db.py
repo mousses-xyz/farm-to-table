@@ -28,6 +28,7 @@ def make_row(cache_key="1234:milk", cached_at=None):
         "size_unit": "fl_oz",
         "price_per_unit": 0.0195,
         "price_per_unit_label": "$/fl oz",
+        "alternatives": '[{"product_name":"Other Milk"}]',
         "in_stock": True,
         "image_url": None,
         "store_id": "1234",
@@ -52,6 +53,9 @@ class DbTests(unittest.TestCase):
         self.assertIn("1234:milk", rows)
         self.assertEqual(rows["1234:milk"]["product_name"], "Test Milk")
         self.assertEqual(rows["1234:milk"]["aisle"], "Aisle 16")
+        self.assertEqual(
+            rows["1234:milk"]["alternatives"], '[{"product_name":"Other Milk"}]'
+        )
 
     def test_upsert_updates_existing_row(self):
         db.upsert(make_row())
@@ -134,6 +138,8 @@ class DbTests(unittest.TestCase):
         rows = db.get_many(["1234:milk"])
         self.assertIn("size_quantity", rows["1234:milk"])
         self.assertIsNone(rows["1234:milk"]["size_quantity"])
+        self.assertIn("alternatives", rows["1234:milk"])
+        self.assertIsNone(rows["1234:milk"]["alternatives"])
 
         updated = make_row("1234:milk")
         updated["size_quantity"] = 128.0

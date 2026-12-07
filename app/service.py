@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import timedelta
 from typing import Any
@@ -16,6 +17,18 @@ MAX_ITEMS = 250
 
 def cache_key(store_id: str, ingredient: str) -> str:
     return f"{store_id}:{parse.ingredient_key(ingredient)}"
+
+
+def _alternatives(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return []
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    return parsed if isinstance(parsed, list) else []
 
 
 def _row_to_result(row: dict[str, Any], now) -> dict[str, Any]:
@@ -67,6 +80,7 @@ def _row_to_result(row: dict[str, Any], now) -> dict[str, Any]:
         "price_per_unit_display": size_math.format_unit_price(
             price_per_unit, price_per_unit_label
         ),
+        "alternatives": _alternatives(row.get("alternatives")),
         "in_stock": row.get("in_stock"),
         "image_url": row.get("image_url"),
         "cached_at": iso(cached_at),
@@ -82,12 +96,15 @@ def _live_row(ingredient: str, store: dict[str, Any]) -> dict[str, Any]:
     response = safeway.search_products(query, store["store_id"])
     docs = response.get("docs") or []
     doc = safeway.choose_best(docs, ingredient)
+    alternatives = safeway.build_alternatives(docs)
     now = utcnow()
 
     if doc is None:
         row = safeway.not_found_row(ingredient, query, store, now)
     else:
-        row = safeway.to_row(doc, ingredient, query, store, now)
+        row = safeway.to_row(
+            doc, ingredient, query, store, now, alternatives=alternatives
+        )
 
     row["cache_key"] = cache_key(store["store_id"], ingredient)
     return row
@@ -112,6 +129,7 @@ def _error_result(ingredient: str, message: str) -> dict[str, Any]:
         "price_per_unit": None,
         "price_per_unit_label": None,
         "price_per_unit_display": None,
+        "alternatives": [],
         "in_stock": None,
         "image_url": None,
         "cached_at": None,

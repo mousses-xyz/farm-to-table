@@ -209,52 +209,61 @@ def size_from_doc(doc: dict[str, Any]) -> dict[str, Any] | None:
         if average_weight is not None and unit is not None and unit.category == "weight":
             return _make_size(average_weight, unit, "averageWeight")
 
+    candidates: list[dict[str, Any]] = []
+
     # `dispItemSizeQty` is the total package size, including multipacks.
     quantity = _positive(doc.get("dispItemSizeQty"))
     unit = _unit_info(doc.get("dispUnitOfMeasure"))
     if quantity is not None and unit is not None:
-        return _make_size(quantity, unit, "dispItemSizeQty")
+        candidates.append(_make_size(quantity, unit, "dispItemSizeQty"))
 
     quantity = _positive(doc.get("itemSizeQty"))
     unit = _unit_info(doc.get("unitOfMeasure"))
     if quantity is not None and unit is not None:
-        return _make_size(quantity, unit, "itemSizeQty")
+        candidates.append(_make_size(quantity, unit, "itemSizeQty"))
 
-    # Labels are useful when the numeric fields are missing, but they often
-    # include "SNAP", "More sizes", etc. Parse all of them and keep the best.
-    candidates: list[dict[str, Any]] = []
-    labels = doc.get("labels")
-    if isinstance(labels, list):
-        for label in labels:
-            if not isinstance(label, dict):
-                continue
-            for field in ("labelName", "accessibilityText"):
-                value = label.get(field)
-                if not value:
+    best_numeric = None
+    for candidate in candidates:
+        if _better_size(candidate, best_numeric):
+            best_numeric = candidate
+
+    # A surprising number of Safeway products report `1 EA` in the structured
+    # fields while the real size ("7 Oz", "12 Count") is only in the name. Only
+    # consult labels/name when there is no structured size, or when it is a
+    # bare "each" count.
+    if best_numeric is None or (
+        best_numeric["category"] == "count" and best_numeric["quantity"] <= 1
+    ):
+        # Labels often include "SNAP", "More sizes", etc.; skip those.
+        labels = doc.get("labels")
+        if isinstance(labels, list):
+            for label in labels:
+                if not isinstance(label, dict):
                     continue
-                lowered = value.strip().lower()
-                if lowered == "snap" or lowered.startswith("more sizes"):
-                    continue
-                parsed = parse_size_text(value)
-                if parsed is not None:
-                    candidates.append(parsed)
+                for field in ("labelName", "accessibilityText"):
+                    value = label.get(field)
+                    if not value:
+                        continue
+                    lowered = value.strip().lower()
+                    if lowered == "snap" or lowered.startswith("more sizes"):
+                        continue
+                    parsed = parse_size_text(value)
+                    if parsed is not None:
+                        parsed = dict(parsed)
+                        parsed["source"] = "label"
+                        candidates.append(parsed)
+
+        parsed = parse_size_text(doc.get("name"))
+        if parsed is not None:
+            parsed = dict(parsed)
+            parsed["source"] = "name"
+            candidates.append(parsed)
 
     best = None
     for candidate in candidates:
         if _better_size(candidate, best):
             best = candidate
-    if best is not None:
-        best = dict(best)
-        best["source"] = "label"
-        return best
-
-    parsed = parse_size_text(doc.get("name"))
-    if parsed is not None:
-        parsed = dict(parsed)
-        parsed["source"] = "name"
-        return parsed
-
-    return None
+    return best
 
 
 def unit_price(
@@ -286,18 +295,31 @@ def price_per_unit_from_doc(
     """Use our size math first, then fall back to Safeway's `pricePer`."""
     price = _number(doc.get("price"))
 
+    calculated = None
     if price is not None and size_info is not None:
-        calculated = unit_price(price, size_info.get("quantity"), size_info.get("unit"))
-        if calculated is not None:
-            return calculated
+        calculated = unit_price(
+            price, size_info.get("quantity"), size_info.get("unit")
+        )
 
+    fallback = None
     price_per = _number(doc.get("pricePer"))
     unit = _unit_info(doc.get("unitQuantity"))
     if price_per is not None and unit is not None:
         # `pricePer` is per one display unit (e.g. per lb, per dozen).
-        return unit_price(price_per, unit.factor, unit.canonical)
+        fallback = unit_price(price_per, unit.factor, unit.canonical)
 
-    return None
+    # Some products are sold "each" but Safeway still publishes a per-ounce
+    # price (deli meat, for example). Prefer the weight/volume price there so
+    # comparisons are apples to apples.
+    if (
+        calculated is not None
+        and fallback is not None
+        and calculated["unit"] == "ea"
+        and fallback["unit"] in {"oz", "fl_oz"}
+    ):
+        return fallback
+
+    return calculated or fallback
 
 
 def format_unit_price(value: float | None, label: str | None) -> str | None:

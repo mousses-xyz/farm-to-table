@@ -75,6 +75,55 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(second["summary"]["cache_hits"], 2)
         self.assertEqual(len(self.searches), 2)
 
+    def test_lookup_stores_sorted_alternatives(self):
+        docs = [
+            {
+                "name": "Brand A Salami - 7 Oz",
+                "pid": "a",
+                "price": 7.0,
+                "itemSizeQty": "7",
+                "unitOfMeasure": "OZ",
+                "inventoryAvailable": "1",
+                "aisleLocation": "Deli",
+                "departmentName": "Deli",
+            },
+            {
+                "name": "Brand B Salami - 10 Oz",
+                "pid": "b",
+                "price": 8.0,
+                "itemSizeQty": "10",
+                "unitOfMeasure": "OZ",
+                "inventoryAvailable": "1",
+                "aisleLocation": "Deli",
+                "departmentName": "Deli",
+            },
+            {
+                "name": "Mystery Salami",
+                "pid": "c",
+                "price": 2.99,
+                "inventoryAvailable": "0",
+                "aisleLocation": "Deli",
+                "departmentName": "Deli",
+            },
+        ]
+        safeway.search_products = lambda query, store_id, rows=None: {"docs": docs}
+
+        data = service.lookup_text("salami")
+        item = data["items"][0]
+        self.assertEqual(
+            [option["product_name"] for option in item["alternatives"]],
+            ["Brand B Salami - 10 Oz", "Brand A Salami - 7 Oz", "Mystery Salami"],
+        )
+        self.assertAlmostEqual(item["alternatives"][0]["price_per_unit"], 0.8)
+
+        # The comparison list is cached with the ingredient row.
+        cached = service.lookup_text("salami")
+        self.assertEqual(cached["summary"]["cache_hits"], 1)
+        self.assertEqual(
+            [option["product_name"] for option in cached["items"][0]["alternatives"]],
+            ["Brand B Salami - 10 Oz", "Brand A Salami - 7 Oz", "Mystery Salami"],
+        )
+
     def test_lookup_marks_stale_cache_rows(self):
         service.lookup_text("Milk")
         key = service.cache_key("1234", "Milk")

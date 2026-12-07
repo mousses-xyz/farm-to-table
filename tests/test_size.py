@@ -93,6 +93,31 @@ class SizeFromDocTests(unittest.TestCase):
         self.assertEqual(parsed["quantity"], 1.0)
         self.assertEqual(parsed["unit"], "ea")
 
+    def test_name_size_beats_bare_each(self):
+        parsed = size.size_from_doc(
+            {
+                "name": "Gallo Salame Deli Thin Sliced Italian Dry Salami - 7 Oz",
+                "itemSizeQty": "1",
+                "unitOfMeasure": "EA",
+            }
+        )
+        self.assertEqual(parsed["label"], "7 oz")
+        self.assertEqual(parsed["quantity"], 7.0)
+        self.assertEqual(parsed["unit"], "oz")
+        self.assertEqual(parsed["source"], "name")
+
+    def test_structured_count_wins_over_name_weight(self):
+        parsed = size.size_from_doc(
+            {
+                "name": "Eggs 6 oz",
+                "dispItemSizeQty": "12.0",
+                "dispUnitOfMeasure": "CT",
+            }
+        )
+        self.assertEqual(parsed["label"], "12 ct")
+        self.assertEqual(parsed["quantity"], 12.0)
+        self.assertEqual(parsed["unit"], "ct")
+
     def test_sold_by_weight_uses_average_weight(self):
         parsed = size.size_from_doc(
             {
@@ -225,6 +250,34 @@ class UnitPriceTests(unittest.TestCase):
         )
         self.assertAlmostEqual(result["value"], 2.29 / 12)
         self.assertEqual(result["label"], "$/ct")
+
+    def test_each_uses_ounce_price_per_when_available(self):
+        result = self._unit_price(
+            {
+                "name": "Mystery Deli Meat",
+                "price": 5.99,
+                "pricePer": 0.86,
+                "unitQuantity": "OUNCE",
+                "itemSizeQty": "1",
+                "unitOfMeasure": "EA",
+            }
+        )
+        self.assertAlmostEqual(result["value"], 0.86)
+        self.assertEqual(result["label"], "$/oz")
+
+    def test_salami_uses_name_size_for_unit_price(self):
+        result = self._unit_price(
+            {
+                "name": "Gallo Salame Deli Thin Sliced Italian Dry Salami - 7 Oz",
+                "price": 5.99,
+                "pricePer": 0.86,
+                "unitQuantity": "OUNCE",
+                "itemSizeQty": "1",
+                "unitOfMeasure": "EA",
+            }
+        )
+        self.assertAlmostEqual(result["value"], 5.99 / 7)
+        self.assertEqual(result["label"], "$/oz")
 
     def test_missing_price(self):
         self.assertIsNone(self._unit_price({"dispItemSizeQty": "16.0", "dispUnitOfMeasure": "OZ"}))
