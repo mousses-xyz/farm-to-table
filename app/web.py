@@ -67,6 +67,30 @@ def create_app() -> Flask:
             app.logger.exception("Lookup failed")
             return jsonify({"error": "Unexpected server error while sorting."}), 500
 
+    @app.post("/api/compare")
+    def compare():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            payload = {}
+        text = (payload.get("text") or "").strip()
+        retailers = payload.get("retailers")
+        if not text:
+            return jsonify({"error": "Paste at least one ingredient."}), 400
+        if len(text) > 50_000:
+            return jsonify({"error": "That list is too large."}), 400
+        if retailers is not None and not isinstance(retailers, list):
+            return jsonify({"error": "retailers must be a list."}), 400
+
+        try:
+            return jsonify(service.compare_stores(text, retailers))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except (safeway.SafewayError, costco.CostcoError) as exc:
+            return jsonify({"error": str(exc)}), 502
+        except Exception:  # pragma: no cover - defensive
+            app.logger.exception("Store comparison failed")
+            return jsonify({"error": "Unexpected server error while comparing."}), 500
+
     @app.post("/api/refresh")
     def refresh():
         payload = request.get_json(silent=True)

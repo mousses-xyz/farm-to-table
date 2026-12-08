@@ -10,9 +10,11 @@ const els = {
   inStoreOnly: document.getElementById("in-store-only"),
   results: document.getElementById("results"),
   summary: document.getElementById("summary"),
+  storeSummary: document.getElementById("store-summary"),
   groups: document.getElementById("groups"),
   parseHint: document.getElementById("parse-hint"),
   listActions: document.getElementById("list-actions"),
+  compareStoresBtn: document.getElementById("compare-stores-btn"),
   saveRecipeBtn: document.getElementById("save-recipe-btn"),
   addMoreBtn: document.getElementById("add-more-btn"),
   clearCheckedBtn: document.getElementById("clear-checked-btn"),
@@ -26,6 +28,13 @@ const els = {
   compareSubtitle: document.getElementById("compare-subtitle"),
   compareBody: document.getElementById("compare-body"),
   compareClose: document.getElementById("compare-close"),
+  compareAllStoresBtn: document.getElementById("compare-all-stores"),
+  storeCompareOverlay: document.getElementById("store-compare-overlay"),
+  storeCompareTitle: document.getElementById("store-compare-title"),
+  storeCompareSubtitle: document.getElementById("store-compare-subtitle"),
+  storeCompareSummary: document.getElementById("store-compare-summary"),
+  storeCompareBody: document.getElementById("store-compare-body"),
+  storeCompareClose: document.getElementById("store-compare-close"),
   imageOverlay: document.getElementById("image-overlay"),
   imagePreview: document.getElementById("image-preview"),
   tabShopping: document.getElementById("tab-shopping"),
@@ -68,6 +77,9 @@ const state = {
   retailer: "safeway",
   retailers: [],
   inStoreOnly: false,
+  compareItem: null,
+  storeCompare: null,
+  compareStoresBusy: false,
 };
 
 // Direct port of Text2Shop's parser so pasted text behaves identically here.
@@ -135,6 +147,36 @@ function visibleItems() {
     return state.items;
   }
   return state.items.filter((item) => !item.online_only);
+}
+
+function storeKey(item) {
+  if (!item || item.retailer !== "costco") return "safeway";
+  return item.online_only ? "costco_online" : "costco_warehouse";
+}
+
+function storeLabelFor(key) {
+  if (key === "costco_online") return "Costco online";
+  if (key === "costco_warehouse") return "Costco warehouse";
+  return "Safeway";
+}
+
+function storeRank(key) {
+  if (key === "safeway") return 0;
+  if (key === "costco_warehouse") return 1;
+  return 2;
+}
+
+function optionStoreKey(option, item) {
+  const retailer = option.retailer || (item && item.retailer) || state.retailer;
+  if (retailer !== "costco") return "safeway";
+  return option.online_only ? "costco_online" : "costco_warehouse";
+}
+
+function cheapestOption(options) {
+  const list = (options || []).filter(Boolean);
+  const available = list.filter((option) => option.in_stock !== false);
+  const pool = available.length ? available : list;
+  return pool.length ? [...pool].sort(compareSort)[0] : null;
 }
 
 function updateRetailerUI() {
@@ -317,6 +359,7 @@ function updateHint() {
 function setBusy(value) {
   state.busy = value;
   els.text.disabled = value;
+  els.compareStoresBtn.disabled = value;
   els.saveRecipeBtn.disabled = value;
   els.addMoreBtn.disabled = value;
   els.clearCheckedBtn.disabled = value;
@@ -344,6 +387,7 @@ function updateActions() {
   const checked = checkedCount();
 
   els.listActions.hidden = total === 0;
+  els.compareStoresBtn.hidden = total === 0;
   els.saveRecipeBtn.hidden = total === 0;
   els.addMoreBtn.hidden = total === 0;
   els.clearCheckedBtn.hidden = total === 0 || checked === 0;
@@ -351,6 +395,7 @@ function updateActions() {
   els.clearAllBtn.hidden = total === 0;
 
   for (const control of [
+    els.compareStoresBtn,
     els.saveRecipeBtn,
     els.addMoreBtn,
     els.clearCheckedBtn,
@@ -363,6 +408,10 @@ function updateActions() {
 function renderSummary() {
   if (state.items.length === 0) {
     els.summary.textContent = "";
+    if (els.storeSummary) {
+      els.storeSummary.hidden = true;
+      els.storeSummary.textContent = "";
+    }
     return;
   }
 
@@ -385,6 +434,39 @@ function renderSummary() {
   if (totalPrice > 0) parts.push(`est. $${totalPrice.toFixed(2)}`);
 
   els.summary.textContent = parts.join(" · ");
+  renderStoreSummary();
+}
+
+function renderStoreSummary() {
+  if (!els.storeSummary) return;
+  if (state.items.length === 0) {
+    els.storeSummary.hidden = true;
+    els.storeSummary.textContent = "";
+    return;
+  }
+
+  const totals = new Map();
+  for (const item of state.items) {
+    if (item.status !== "found" || typeof item.price !== "number") continue;
+    const key = storeKey(item);
+    totals.set(key, (totals.get(key) || 0) + item.price * itemQuantity(item));
+  }
+
+  const keys = [...totals.keys()].sort(
+    (left, right) => storeRank(left) - storeRank(right)
+  );
+  if (keys.length <= 1) {
+    els.storeSummary.hidden = true;
+    els.storeSummary.textContent = "";
+    return;
+  }
+
+  const parts = keys.map(
+    (key) => `${storeLabelFor(key)} $${totals.get(key).toFixed(2)}`
+  );
+  parts.push(`mixed $${estimatedTotal().toFixed(2)}`);
+  els.storeSummary.hidden = false;
+  els.storeSummary.textContent = parts.join(" · ");
 }
 
 function chip(label, className = "") {
@@ -460,14 +542,18 @@ function openCompare(item) {
   if (alternatives.length === 0) return;
 
   alternatives.sort(compareSort);
+  state.compareItem = item;
   const selectedPid = item.pid === null || item.pid === undefined
     ? null
     : String(item.pid);
+  const retailers = new Set(
+    alternatives.map((option) => optionStoreKey(option, item))
+  );
 
   els.compareTitle.textContent = `Compare ${item.ingredient}`;
-  els.compareSubtitle.textContent = `${alternatives.length} ${retailerLabel(
-    item.retailer || state.retailer
-  )} ${plural(
+  els.compareSubtitle.textContent = `${alternatives.length} ${
+    retailers.size > 1 ? "cross-store" : retailerLabel(item.retailer || state.retailer)
+  } ${plural(
     alternatives.length,
     "result"
   )} · sorted by price per unit, lowest first · use “Use this” to swap the product`;
@@ -481,6 +567,7 @@ function openCompare(item) {
   const headRow = document.createElement("tr");
   for (const label of [
     "Product",
+    "Store",
     "Size",
     "Price",
     "Unit price",
@@ -542,10 +629,21 @@ function openCompare(item) {
         chip(option.channel === "both" ? "In warehouse + online" : "In warehouse", "good")
       );
     }
+    if (option.exact_match === false) {
+      badges.append(chip("Partial match", "warn"));
+    }
     if (badges.childElementCount > 0) details.append(badges);
     productMain.append(details);
     productCell.append(productMain);
     row.append(productCell);
+
+    row.append(
+      text(
+        "td",
+        "compare-store",
+        storeLabelFor(optionStoreKey(option, item))
+      )
+    );
 
     row.append(text("td", "", option.size || "—"));
     row.append(
@@ -615,7 +713,7 @@ function openCompare(item) {
   els.compareClose.focus();
 }
 
-function selectAlternative(item, option) {
+function applyOption(item, option) {
   // Swap the chosen product into the list item. The ingredient, checklist
   // state, quantity, fetch timestamp, and the full alternative list stay put.
   Object.assign(item, {
@@ -628,6 +726,7 @@ function selectAlternative(item, option) {
     aisle_name: option.aisle_name,
     shelf_name: option.shelf_name,
     price: option.price,
+    list_price: option.list_price,
     size: option.size,
     size_quantity: option.size_quantity,
     size_unit: option.size_unit,
@@ -644,6 +743,8 @@ function selectAlternative(item, option) {
     product_url: option.product_url,
     category: option.category,
     note: option.note,
+    match_coverage: option.match_coverage,
+    exact_match: option.exact_match,
   });
 
   persistItems();
@@ -651,6 +752,10 @@ function selectAlternative(item, option) {
   updateCounter();
   updateActions();
   renderSummary();
+}
+
+function selectAlternative(item, option) {
+  applyOption(item, option);
   closeCompare();
   showStatus(
     "success",
@@ -663,6 +768,297 @@ function selectAlternative(item, option) {
 function closeCompare() {
   els.compareOverlay.hidden = true;
   els.compareBody.replaceChildren();
+  state.compareItem = null;
+}
+
+function sameOption(left, right) {
+  if (!left || !right) return false;
+  const leftKey = left.pid || left.product_name;
+  const rightKey = right.pid || right.product_name;
+  return (
+    String(left.retailer || "") === String(right.retailer || "") &&
+    String(leftKey) === String(rightKey)
+  );
+}
+
+function closeStoreCompare() {
+  els.storeCompareOverlay.hidden = true;
+  els.storeCompareBody.replaceChildren();
+  els.storeCompareSummary.replaceChildren();
+}
+
+function applyStoreOption(compareItem, option) {
+  const item = state.items.find(
+    (entry) => ingredientKey(entry.ingredient) === ingredientKey(compareItem.ingredient)
+  );
+  if (!item) return null;
+  applyOption(item, option);
+  return item;
+}
+
+function useStoreOption(compareItem, option) {
+  const item = applyStoreOption(compareItem, option);
+  if (!item) return;
+  showStatus(
+    "success",
+    `Now using ${option.product_name || "the selected product"} from ${storeLabelFor(
+      optionStoreKey(option, item)
+    )} for ${compareItem.ingredient}.`
+  );
+}
+
+function useCheapestMix() {
+  if (!state.storeCompare) return;
+  let applied = 0;
+  let skipped = 0;
+  const stores = new Set();
+  for (const compareItem of state.storeCompare.items) {
+    const best = compareItem.best;
+    if (!best || best.exact_match === false) {
+      skipped += 1;
+      continue;
+    }
+    const item = applyStoreOption(compareItem, best);
+    if (!item) {
+      skipped += 1;
+      continue;
+    }
+    applied += 1;
+    stores.add(storeLabelFor(optionStoreKey(best, item)));
+  }
+  closeStoreCompare();
+  if (applied) {
+    let message = `Applied the cheapest mix to ${applied} ${plural(
+      applied,
+      "ingredient"
+    )} across ${stores.size} ${plural(stores.size, "store")}.`;
+    if (skipped) {
+      message += ` Skipped ${skipped} ${plural(
+        skipped,
+        "item"
+      )} without an exact match.`;
+    }
+    showStatus("success", message);
+  } else {
+    showStatus(
+      "warning",
+      "No exact-match products were available for the cheapest mix."
+    );
+  }
+}
+
+async function shopStore(retailer) {
+  closeStoreCompare();
+  await changeRetailer(retailer, true);
+}
+
+function storeCompareCell(compareItem, option) {
+  const cell = document.createElement("td");
+  cell.className = "store-compare-cell";
+  if (!option) {
+    cell.append(text("span", "muted", "—"));
+    return cell;
+  }
+
+  const best = sameOption(option, compareItem.best);
+  if (best) cell.classList.add("is-best");
+
+  const product = text("div", "store-compare-product");
+  product.append(text("span", "store-compare-name", option.product_name || "Unnamed"));
+  const priceParts = [];
+  if (typeof option.price === "number") priceParts.push(`$${option.price.toFixed(2)}`);
+  if (option.price_per_unit_display) priceParts.push(option.price_per_unit_display);
+  product.append(text("span", "store-compare-price", priceParts.join(" · ")));
+
+  const badges = text("div", "compare-badges");
+  if (best) badges.append(chip("Best price", "good"));
+  if (option.exact_match === false) badges.append(chip("Partial match", "warn"));
+  if (option.online_only) badges.append(chip("Online only", "warn"));
+  if (badges.childElementCount) product.append(badges);
+
+  const useBtn = button("btn compare-use store-use", "Use");
+  useBtn.addEventListener("click", () =>
+    useStoreOption(compareItem, option)
+  );
+  product.append(useBtn);
+  cell.append(product);
+  return cell;
+}
+
+function renderStoreCompare(data) {
+  const columns = ["safeway", "costco_warehouse", "costco_online"];
+  const labels = {
+    safeway: "Safeway",
+    costco_warehouse: "Costco warehouse",
+    costco_online: "Costco online",
+  };
+  const quantities = new Map(
+    state.items.map((item) => [ingredientKey(item.ingredient), itemQuantity(item)])
+  );
+
+  const totals = { safeway: 0, costco_warehouse: 0, costco_online: 0 };
+  let mixedTotal = 0;
+  for (const item of data.items) {
+    const quantity = quantities.get(ingredientKey(item.ingredient)) || 1;
+    for (const column of columns) {
+      const option = item.stores[column];
+      if (option && typeof option.price === "number") {
+        totals[column] += option.price * quantity;
+      }
+    }
+    if (item.best && typeof item.best.price === "number") {
+      mixedTotal += item.best.price * quantity;
+    }
+  }
+
+  const retailerErrors = new Map(
+    (data.retailers || []).map((retailer) => [retailer.id, retailer.error])
+  );
+  const retailerConfigured = new Map(
+    (data.retailers || []).map((retailer) => [retailer.id, retailer.configured])
+  );
+
+  els.storeCompareTitle.textContent = "Compare stores";
+  els.storeCompareSubtitle.textContent = `${data.items.length} ${plural(
+    data.items.length,
+    "ingredient"
+  )} · live prices · quantities included`;
+  els.storeCompareSummary.replaceChildren();
+
+  for (const column of columns) {
+    const card = text("div", "store-total");
+    const errorKey = column === "safeway" ? "safeway" : "costco";
+    const error =
+      retailerErrors.get(errorKey) ||
+      (retailerConfigured.get(errorKey) === false ? "Not configured" : null);
+    card.append(text("span", "store-total-label", labels[column]));
+    if (error) {
+      card.classList.add("is-error");
+      card.title = error;
+      card.append(text("span", "store-total-value", "Unavailable"));
+    } else {
+      card.append(
+        text("span", "store-total-value", `$${totals[column].toFixed(2)}`)
+      );
+      const shopBtn = button("btn btn-secondary store-shop", "Shop");
+      shopBtn.addEventListener("click", () =>
+        shopStore(column === "safeway" ? "safeway" : "costco")
+      );
+      card.append(shopBtn);
+    }
+    els.storeCompareSummary.append(card);
+  }
+
+  const bestCard = text("div", "store-total store-total-best");
+  bestCard.append(text("span", "store-total-label", "Cheapest mix"));
+  bestCard.append(text("span", "store-total-value", `$${mixedTotal.toFixed(2)}`));
+  const mixBtn = button("btn btn-primary store-use-mix", "Use cheapest mix");
+  mixBtn.addEventListener("click", useCheapestMix);
+  bestCard.append(mixBtn);
+  els.storeCompareSummary.append(bestCard);
+
+  const scroll = text("div", "compare-scroll");
+  const table = document.createElement("table");
+  table.className = "compare-table store-compare-table";
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const label of [
+    "Ingredient",
+    labels.safeway,
+    labels.costco_warehouse,
+    labels.costco_online,
+    "Best",
+  ]) {
+    headRow.append(text("th", "", label));
+  }
+  head.append(headRow);
+
+  const body = document.createElement("tbody");
+  for (const compareItem of data.items) {
+    const row = document.createElement("tr");
+    const ingredientCell = document.createElement("td");
+    ingredientCell.className = "store-compare-ingredient";
+    ingredientCell.append(
+      text("span", "store-compare-ingredient-name", compareItem.ingredient)
+    );
+    const quantity = quantities.get(ingredientKey(compareItem.ingredient)) || 1;
+    if (quantity > 1) {
+      ingredientCell.append(
+        text("span", "store-compare-quantity", `×${quantity}`)
+      );
+    }
+    row.append(ingredientCell);
+    for (const column of columns) {
+      row.append(storeCompareCell(compareItem, compareItem.stores[column]));
+    }
+    row.append(storeCompareCell(compareItem, compareItem.best));
+    body.append(row);
+  }
+
+  table.append(head, body);
+  scroll.append(table);
+  els.storeCompareBody.replaceChildren(scroll);
+  els.storeCompareOverlay.hidden = false;
+  els.storeCompareClose.focus();
+}
+
+async function openStoreCompare() {
+  if (state.busy || state.compareStoresBusy || !state.items.length) return;
+  state.compareStoresBusy = true;
+  els.compareStoresBtn.disabled = true;
+  showStatus("loading", "Comparing stores live. This can take a minute…");
+  try {
+    const data = await api("/api/compare", {
+      method: "POST",
+      body: JSON.stringify({ text: itemsText() }),
+    });
+    state.storeCompare = data;
+    renderStoreCompare(data);
+    const storeCount = data.retailers.filter(
+      (retailer) => retailer.configured !== false
+    ).length;
+    showStatus(
+      "success",
+      `Compared ${data.items.length} ${plural(
+        data.items.length,
+        "ingredient"
+      )} across ${storeCount} ${plural(storeCount, "store")}.`
+    );
+  } catch (error) {
+    showStatus("error", error.message);
+  } finally {
+    state.compareStoresBusy = false;
+    els.compareStoresBtn.disabled = false;
+  }
+}
+
+async function compareAllStoresForItem(item) {
+  if (!item || state.compareStoresBusy) return;
+  state.compareStoresBusy = true;
+  els.compareAllStoresBtn.disabled = true;
+  els.compareSubtitle.textContent = "Loading live prices from all stores…";
+  try {
+    const data = await api("/api/compare", {
+      method: "POST",
+      body: JSON.stringify({ text: item.ingredient }),
+    });
+    const compareItem = data.items[0];
+    if (!compareItem || !compareItem.options.length) {
+      showStatus("warning", `No products found for ${item.ingredient}.`);
+      return;
+    }
+    item.alternatives = compareItem.options;
+    item.bestOption = compareItem.best;
+    item.storeOptions = compareItem.stores;
+    item.allStoreOptions = true;
+    openCompare(item);
+  } catch (error) {
+    showStatus("error", error.message);
+    openCompare(item);
+  } finally {
+    state.compareStoresBusy = false;
+    els.compareAllStoresBtn.disabled = false;
+  }
 }
 
 function openImagePreview(src, alt) {
@@ -915,6 +1311,37 @@ function renderResults() {
     return;
   }
 
+  const storeKeys = [...new Set(items.map(storeKey))].sort(
+    (left, right) => storeRank(left) - storeRank(right)
+  );
+
+  if (storeKeys.length > 1) {
+    for (const key of storeKeys) {
+      const storeItems = items.filter((item) => storeKey(item) === key);
+      const storeSection = text("section", "store-group");
+      const storeHeader = text("div", "store-header");
+      storeHeader.append(text("h2", "store-title", storeLabelFor(key)));
+      storeHeader.append(
+        text(
+          "span",
+          "store-count",
+          `${storeItems.length} ${plural(storeItems.length, "item")}`
+        )
+      );
+      storeSection.append(storeHeader);
+      renderLocationGroups(storeItems, storeSection);
+      els.groups.append(storeSection);
+    }
+  } else {
+    renderLocationGroups(items, els.groups);
+  }
+
+  renderSummary();
+  updateCounter();
+  updateActions();
+}
+
+function renderLocationGroups(items, container) {
   const groups = new Map();
   for (const item of items) {
     const location = item.aisle || item.department || "Unknown";
@@ -922,7 +1349,7 @@ function renderResults() {
     groups.get(location).push(item);
   }
 
-  for (const [location, items] of groups) {
+  for (const [location, locationItems] of groups) {
     const section = text("section", "aisle-group");
     const header = text("div", "aisle-header");
     header.append(text("h2", "aisle-title", location));
@@ -930,13 +1357,13 @@ function renderResults() {
       text(
         "span",
         "aisle-count",
-        `${items.length} ${plural(items.length, "item")}`
+        `${locationItems.length} ${plural(locationItems.length, "item")}`
       )
     );
 
     const departments = [
       ...new Set(
-        items
+        locationItems
           .map((item) => item.department)
           .filter((department) => department && department !== location)
       ),
@@ -947,14 +1374,10 @@ function renderResults() {
     section.append(header);
 
     const list = text("div", "item-list");
-    for (const item of items) list.append(renderItem(item));
+    for (const item of locationItems) list.append(renderItem(item));
     section.append(list);
-    els.groups.append(section);
+    container.append(section);
   }
-
-  renderSummary();
-  updateCounter();
-  updateActions();
 }
 
 function removeItem(item) {
@@ -1044,8 +1467,8 @@ async function loadRetailers() {
   }
 }
 
-async function changeRetailer(retailerId) {
-  if (state.busy || retailerId === state.retailer) return;
+async function changeRetailer(retailerId, force = false) {
+  if (state.busy || (retailerId === state.retailer && !force)) return;
   state.retailer = retailerId;
   state.inStoreOnly = false;
   try {
@@ -1467,6 +1890,14 @@ function init() {
   });
 
   els.sortBtn.addEventListener("click", handleSubmit);
+  els.compareStoresBtn.addEventListener("click", openStoreCompare);
+  els.storeCompareClose.addEventListener("click", closeStoreCompare);
+  els.storeCompareOverlay.addEventListener("click", (event) => {
+    if (event.target === els.storeCompareOverlay) closeStoreCompare();
+  });
+  els.compareAllStoresBtn.addEventListener("click", () => {
+    if (state.compareItem) compareAllStoresForItem(state.compareItem);
+  });
   if (els.retailerSelect) {
     els.retailerSelect.addEventListener("change", (event) =>
       changeRetailer(event.target.value)
@@ -1505,6 +1936,10 @@ function init() {
     if (event.key !== "Escape") return;
     if (!els.imageOverlay.hidden) {
       closeImagePreview();
+      return;
+    }
+    if (!els.storeCompareOverlay.hidden) {
+      closeStoreCompare();
       return;
     }
     if (!els.compareOverlay.hidden) {

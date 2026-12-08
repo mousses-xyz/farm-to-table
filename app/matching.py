@@ -380,6 +380,26 @@ TRAILING_SIZE_WORDS = {
 }
 
 
+PHRASE_SYNONYMS = {
+    "toilet paper": "bath tissue",
+    "toilet tissue": "bath tissue",
+    "garbage bags": "trash bags",
+    "laundry soap": "laundry detergent",
+    "aluminum foil": "foil",
+}
+
+
+def apply_synonyms(text: str) -> str:
+    normalized = " ".join((text or "").casefold().split())
+    for phrase, replacement in PHRASE_SYNONYMS.items():
+        normalized = normalized.replace(phrase, replacement)
+    return normalized
+
+
+def synonym_terms(ingredient: str) -> list[str]:
+    return search_terms(apply_synonyms(ingredient))
+
+
 def search_terms(ingredient: str) -> list[str]:
     raw = re.findall(r"[a-z0-9]+", (ingredient or "").casefold())
     terms = [
@@ -398,6 +418,20 @@ def build_query(ingredient: str) -> str:
     return " ".join(terms).strip() or (ingredient or "").strip()
 
 
+TOKEN_SYNONYMS = {
+    "aluminum": {"foil"},
+    "bath": {"toilet"},
+    "detergent": {"soap"},
+    "foil": {"aluminum"},
+    "garbage": {"trash"},
+    "paper": {"tissue"},
+    "soap": {"detergent"},
+    "tissue": {"paper"},
+    "toilet": {"bath"},
+    "trash": {"garbage"},
+}
+
+
 def token_variants(token: str) -> set[str]:
     variants = {token}
     if token.endswith("ies") and len(token) > 4:
@@ -409,6 +443,7 @@ def token_variants(token: str) -> set[str]:
         variants.add(token[:-2])
     if token.endswith("s") and len(token) > 3:
         variants.add(token[:-1])
+    variants |= TOKEN_SYNONYMS.get(token, set())
     return variants
 
 

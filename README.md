@@ -32,6 +32,10 @@ in DuckDB and can add them to the shopping list.
   side-by-side table of brands/products sorted by price per unit (lowest
   first), including product thumbnails. Everything in that table comes
   directly from the selected retailer's live search.
+- **Compare stores** fetches the whole list across Safeway and Costco, shows
+  per-store totals and a cheapest mix, and can apply the cheapest option per
+  ingredient. A mixed-store list is grouped by store first, then by
+  aisle/department.
 - Product images open a full-size preview; clicking anywhere on the preview
   closes it.
 - Fetches live on every sort and records the latest product snapshot in
@@ -150,6 +154,32 @@ Costco; raise them for more brands per comparison.
 Because every lookup is live, comparisons always come from the current
 retailer results; there is no stale-cache state to clear.
 
+## Comparing stores
+
+The **Compare stores** button in the list actions fetches the current
+ingredient list live from every configured retailer and opens a cross-store
+table:
+
+- One row per ingredient, with columns for **Safeway**, **Costco warehouse**,
+  and **Costco online**.
+- Each cell shows the store's best matching product, price, unit price, and
+  channel. The cheapest comparable option is highlighted as **Best price**.
+  Cells that only partially match the ingredient are marked **Partial match**
+  so a different brand is not mistaken for an exact match.
+- The summary shows an estimated total for each store and a **Cheapest mix**
+  total based on the current quantities.
+- **Use cheapest mix** applies the best exact match per ingredient; items with
+  only a partial match are skipped so a different brand is not selected
+  automatically. The shopping list then becomes mixed-store and is grouped by
+  store first, then by aisle/department. **Shop** switches the whole list back
+  to one retailer.
+- Per-item **Compare** dialogs gain a **Store** column and a **Compare all
+  stores** button, so you can inspect and choose any option across stores.
+
+The comparison runs both retailers in parallel. Because it is live, a long
+list can take a minute on the first run; the Costco sitemap index is cached
+after the first lookup.
+
 ## Command-line scripts
 
 Use these if you want the aisle-sorting behaviour without the UI:
@@ -182,7 +212,8 @@ fetches live. All three scripts accept `--retailer safeway|costco`.
 
 The tests cover the Text2Shop parser port, aisle/department sorting, product
 matching, Costco channel classification, Same-Day option parsing, sitemap
-parsing, package-size normalisation (including multipacks), unit-price math,
+parsing, cross-store comparison merging and best-price selection,
+package-size normalisation (including multipacks), unit-price math,
 comparison sorting and snapshot persistence, always-live lookups, DuckDB
 upserts, recipe CRUD and validation, and the recipe JSON API without hitting
 the network.

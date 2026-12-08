@@ -75,22 +75,9 @@ ONLINE_PROGRAMS = {
     "Google",
 }
 
-# Costco uses different names for a few common household items.
-_QUERY_SYNONYMS = {
-    "toilet paper": "bath tissue",
-    "toilet tissue": "bath tissue",
-    "garbage bags": "trash bags",
-    "laundry soap": "laundry detergent",
-    "aluminum foil": "foil",
-}
-
-
 def _search_phrase(ingredient: str) -> str:
-    normalized = " ".join((ingredient or "").casefold().split())
-    for phrase, replacement in _QUERY_SYNONYMS.items():
-        if phrase in normalized:
-            return replacement
-    return ingredient
+    """Rewrite a few Costco-specific item names before searching."""
+    return matching.apply_synonyms(ingredient)
 
 _same_day_lock = threading.Lock()
 _same_day_cache: dict[str, "SameDayClient"] = {}

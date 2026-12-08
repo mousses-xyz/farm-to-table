@@ -812,6 +812,170 @@ textarea {
   outline-offset: 1px;
 }
 
+.compare-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.compare-all-stores {
+  min-height: 0;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.store-summary {
+  margin: 0.1rem 0 0.35rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+/* Mixed-store shopping list */
+.store-group {
+  margin-bottom: 1.5rem;
+}
+
+.store-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0 0 0.55rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 2px solid var(--green-soft);
+}
+
+.store-title {
+  margin: 0;
+  color: var(--green-dark);
+  font-size: 1.08rem;
+}
+
+.store-count {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+/* Full-list store comparison */
+.store-compare-modal {
+  width: min(1180px, 100%);
+  max-height: min(820px, 92vh);
+  overflow: auto;
+}
+
+.store-compare-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.9rem;
+}
+
+.store-total {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.store-total-best {
+  background: var(--green-soft);
+  border-color: #cfdec8;
+}
+
+.store-total.is-error {
+  opacity: 0.65;
+}
+
+.store-total-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.store-total-value {
+  font-size: 1.15rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-shop,
+.store-use-mix {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 0.3rem 0.65rem;
+  margin-top: 0.2rem;
+  font-size: 0.76rem;
+}
+
+.store-compare-table {
+  min-width: 900px;
+}
+
+.store-compare-ingredient {
+  min-width: 140px;
+}
+
+.store-compare-ingredient-name {
+  display: block;
+  font-weight: 700;
+}
+
+.store-compare-quantity {
+  display: inline-block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.store-compare-cell {
+  min-width: 190px;
+}
+
+.store-compare-cell.is-best {
+  background: var(--green-soft);
+}
+
+.store-compare-product {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.store-compare-name {
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.store-compare-price {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-compare-product .compare-badges {
+  margin-top: 0.15rem;
+}
+
+.store-use {
+  align-self: flex-start;
+  min-height: 0;
+  padding: 0.28rem 0.6rem;
+  margin-top: 0.25rem;
+  font-size: 0.74rem;
+}
+
 .compare-scroll {
   overflow-x: auto;
 }
@@ -1151,6 +1315,18 @@ textarea {
   .header-actions {
     width: 100%;
     justify-content: space-between;
+  }
+
+  .compare-header {
+    flex-direction: column;
+  }
+
+  .compare-header-actions {
+    align-self: flex-end;
+  }
+
+  .store-compare-summary {
+    grid-template-columns: 1fr 1fr;
   }
 
   .tab-bar {

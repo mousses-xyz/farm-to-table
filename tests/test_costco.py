@@ -55,6 +55,9 @@ class MatchingTests(unittest.TestCase):
     def test_costco_synonyms(self):
         self.assertEqual(costco._search_phrase("toilet paper"), "bath tissue")
         self.assertEqual(costco._search_phrase("garbage bags"), "trash bags")
+        self.assertEqual(
+            matching.synonym_terms("toilet paper"), ["bath", "tissue"]
+        )
 
 
 class SizeAndDepartmentTests(unittest.TestCase):

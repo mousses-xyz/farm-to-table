@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 from typing import Any
 
-from . import config, costco, db, parse, safeway
+from . import config, costco, db, matching, parse, safeway
 from . import size as size_math
 from .sorting import sort_items
 from .timeutil import iso, utcnow
@@ -341,3 +342,282 @@ def cache_stats(retailer: str | None = None) -> dict[str, Any]:
         result["catalog_products"] = catalog["count"]
         result["catalog_indexed_at"] = iso(catalog["indexed_at"])
     return result
+
+
+STORE_COLUMNS = ("safeway", "costco_warehouse", "costco_online")
+
+
+def _option_sort_key(option: dict[str, Any]) -> tuple:
+    unit_price = option.get("price_per_unit")
+    price = option.get("price")
+    name = (option.get("product_name") or "").casefold()
+    return (
+        1 if unit_price is None else 0,
+        float(unit_price) if isinstance(unit_price, (int, float)) else float("inf"),
+        1 if price is None else 0,
+        float(price) if isinstance(price, (int, float)) else float("inf"),
+        name,
+    )
+
+
+def _cheapest_option(options: list[dict[str, Any]]) -> dict[str, Any] | None:
+    available = [option for option in options if option.get("in_stock") is not False]
+    pool = available or options
+    if not pool:
+        return None
+    return min(pool, key=_option_sort_key)
+
+
+def _normalize_compare_option(
+    option: dict[str, Any], retailer: str, store_label: str
+) -> dict[str, Any]:
+    normalized = dict(option)
+    normalized["retailer"] = normalized.get("retailer") or retailer
+    normalized["store_location_label"] = store_label
+    if normalized["retailer"] == "safeway":
+        normalized.setdefault("in_store", True)
+        normalized.setdefault("online_only", False)
+        normalized.setdefault("warehouse_only", False)
+        normalized.setdefault("channel", "store")
+        normalized["store_label"] = "Safeway"
+        normalized["store_key"] = "safeway"
+    else:
+        online_only = bool(normalized.get("online_only"))
+        normalized["online_only"] = online_only
+        normalized.setdefault("in_store", not online_only)
+        normalized.setdefault("warehouse_only", False)
+        normalized.setdefault(
+            "channel", "online" if online_only else "warehouse"
+        )
+        normalized["store_label"] = (
+            "Costco online" if online_only else "Costco warehouse"
+        )
+        normalized["store_key"] = (
+            "costco_online" if online_only else "costco_warehouse"
+        )
+    return normalized
+
+
+def _compare_key(option: dict[str, Any]) -> tuple[str, str]:
+    pid = option.get("pid")
+    if pid is not None and str(pid).strip():
+        return option["retailer"], str(pid)
+    name = " ".join(
+        (option.get("product_name") or "").casefold().split()
+    )
+    return option["retailer"], name
+
+
+def _option_relevant(ingredient: str, option: dict[str, Any]) -> bool:
+    terms = matching.synonym_terms(ingredient)
+    tokens = set(matching.name_tokens(option.get("product_name") or ""))
+    return any(matching.token_variants(term) & tokens for term in terms)
+
+
+def _option_coverage(ingredient: str, option: dict[str, Any]) -> float:
+    terms = matching.synonym_terms(ingredient)
+    if not terms:
+        return 0.0
+    tokens = set(matching.name_tokens(option.get("product_name") or ""))
+    matched = [
+        term
+        for term in terms
+        if matching.token_variants(term) & tokens
+    ]
+    return len(matched) / len(terms)
+
+
+def _best_sort_key(option: dict[str, Any]) -> tuple:
+    coverage = float(option.get("match_coverage") or 0.0)
+    unit_price = option.get("price_per_unit")
+    price = option.get("price")
+    return (
+        -coverage,
+        1 if unit_price is None else 0,
+        float(unit_price)
+        if isinstance(unit_price, (int, float))
+        else float("inf"),
+        1 if price is None else 0,
+        float(price) if isinstance(price, (int, float)) else float("inf"),
+    )
+
+
+def compare_stores(
+    text: str, retailers: list[str] | None = None
+) -> dict[str, Any]:
+    """Fetch the list live from every configured retailer and merge by item.
+
+    The shopping list itself remains a list of ingredients; this comparison
+    tells the UI what each store would charge for the same ingredient.
+    """
+    ingredients = parse.parse_text(text)
+    if not ingredients:
+        raise ValueError("Paste at least one ingredient to compare.")
+
+    configured = [
+        retailer
+        for retailer in list_retailers()
+        if retailer["configured"]
+    ]
+    if retailers:
+        requested = {
+            str(retailer).strip().casefold()
+            for retailer in retailers
+            if str(retailer).strip()
+        }
+        configured = [
+            retailer for retailer in configured if retailer["id"] in requested
+        ]
+    if not configured:
+        raise ValueError("No configured retailers to compare.")
+
+    names = [retailer["id"] for retailer in configured]
+    results: dict[str, dict[str, Any]] = {}
+    errors: dict[str, str] = {}
+
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        futures = {
+            pool.submit(lookup_text, text, retailer): retailer
+            for retailer in names
+        }
+        for future in as_completed(futures):
+            retailer = futures[future]
+            try:
+                results[retailer] = future.result()
+            except Exception as exc:  # pragma: no cover - defensive
+                errors[retailer] = str(exc)
+
+    entries: dict[str, dict[str, Any]] = {}
+    for ingredient in ingredients:
+        key = parse.ingredient_key(ingredient)
+        entries[key] = {
+            "ingredient": ingredient,
+            "options": [],
+            "seen": set(),
+        }
+
+    for retailer, data in results.items():
+        store = data.get("store") or {}
+        store_label = store.get("label") or (
+            "Safeway" if retailer == "safeway" else "Costco"
+        )
+        for item in data.get("items") or []:
+            key = parse.ingredient_key(item.get("ingredient") or "")
+            entry = entries.get(key)
+            if entry is None:
+                entry = {
+                    "ingredient": item.get("ingredient"),
+                    "options": [],
+                    "seen": set(),
+                }
+                entries[key] = entry
+
+            candidates: list[tuple[dict[str, Any], bool]] = []
+            if item.get("status") == "found":
+                candidates.append((item, True))
+            candidates.extend(
+                (candidate, False)
+                for candidate in (item.get("alternatives") or [])
+            )
+
+            for candidate, is_primary in candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                # Safeway returns a broad search result set. Keep its chosen
+                # match, but only keep alternatives that actually share a
+                # meaningful term with the ingredient.
+                if (
+                    retailer == "safeway"
+                    and not is_primary
+                    and not _option_relevant(entry["ingredient"], candidate)
+                ):
+                    continue
+                option = _normalize_compare_option(
+                    candidate, retailer, store_label
+                )
+                option["match_coverage"] = round(
+                    _option_coverage(entry["ingredient"], option), 2
+                )
+                option["exact_match"] = option["match_coverage"] >= 0.999
+                option_key = _compare_key(option)
+                if option_key in entry["seen"]:
+                    continue
+                entry["seen"].add(option_key)
+                entry["options"].append(option)
+
+    items: list[dict[str, Any]] = []
+    for entry in entries.values():
+        options = sorted(entry["options"], key=_option_sort_key)
+        by_store = {
+            column: _cheapest_option(
+                [
+                    option
+                    for option in options
+                    if option.get("store_key") == column
+                ]
+            )
+            for column in STORE_COLUMNS
+        }
+        store_picks = [
+            by_store[column]
+            for column in STORE_COLUMNS
+            if by_store[column] is not None
+        ]
+        best = min(store_picks, key=_best_sort_key) if store_picks else None
+        items.append(
+            {
+                "ingredient": entry["ingredient"],
+                "options": options,
+                "stores": by_store,
+                "best": best,
+            }
+        )
+
+    items.sort(key=lambda item: (item.get("ingredient") or "").casefold())
+
+    retailer_info = []
+    for retailer in list_retailers():
+        if retailer["id"] not in {entry["id"] for entry in configured}:
+            retailer_info.append({**retailer, "label": retailer["name"], "error": None})
+            continue
+        data = results.get(retailer["id"]) or {}
+        store = data.get("store") or {}
+        retailer_info.append(
+            {
+                **retailer,
+                "label": store.get("label") or retailer["name"],
+                "error": errors.get(retailer["id"]),
+            }
+        )
+
+    store_totals = {}
+    for column in STORE_COLUMNS:
+        total = 0.0
+        for item in items:
+            option = item["stores"].get(column)
+            price = option.get("price") if option else None
+            if isinstance(price, (int, float)):
+                total += float(price)
+        store_totals[column] = total
+
+    cheapest_total = 0.0
+    found = 0
+    for item in items:
+        best = item.get("best")
+        if best:
+            found += 1
+            price = best.get("price")
+            if isinstance(price, (int, float)):
+                cheapest_total += float(price)
+
+    return {
+        "items": items,
+        "retailers": retailer_info,
+        "summary": {
+            "total": len(items),
+            "found": found,
+            "cheapest_total": cheapest_total,
+            "store_totals": store_totals,
+            "as_of": iso(utcnow()),
+        },
+    }
