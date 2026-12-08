@@ -26,6 +26,11 @@ def main() -> int:
         default=None,
         help="Refresh rows older than this many days (default: CACHE_TTL_DAYS, 30).",
     )
+    parser.add_argument(
+        "--retailer",
+        default="safeway",
+        help="Retailer to refresh: safeway (default) or costco.",
+    )
     parser.add_argument("--json", action="store_true", help="Print raw JSON.")
     args = parser.parse_args()
 
@@ -33,8 +38,12 @@ def main() -> int:
         parser.error("--ttl-days must be between 1 and 3650")
 
     try:
-        data = service.refresh_stale(args.ttl_days)
-    except service.safeway.SafewayError as exc:
+        data = service.refresh_stale(args.ttl_days, args.retailer)
+    except (
+        ValueError,
+        service.safeway.SafewayError,
+        service.costco.CostcoError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

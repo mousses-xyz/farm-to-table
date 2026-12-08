@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from . import config, recipes, safeway, service
+from . import config, costco, recipes, safeway, service
 
 
 def create_app() -> Flask:
@@ -26,11 +26,23 @@ def create_app() -> Flask:
     def index():
         return send_from_directory(config.WEB_DIR, "index.html")
 
+    @app.get("/api/retailers")
+    def retailers():
+        return jsonify(
+            {"retailers": service.list_retailers(), "default": "safeway"}
+        )
+
     @app.get("/api/store")
     def store():
+        retailer = request.args.get("retailer")
         try:
-            return jsonify({"store": safeway.resolve_store()})
-        except safeway.SafewayError as exc:
+            retailer_key, provider = service.resolve_retailer(retailer)
+            return jsonify(
+                {"store": provider.resolve_store(), "retailer": retailer_key}
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except (safeway.SafewayError, costco.CostcoError) as exc:
             return jsonify({"error": str(exc)}), 502
 
     @app.post("/api/lookup")
@@ -39,16 +51,17 @@ def create_app() -> Flask:
         if not isinstance(payload, dict):
             payload = {}
         text = (payload.get("text") or "").strip()
+        retailer = payload.get("retailer")
         if not text:
             return jsonify({"error": "Paste at least one ingredient."}), 400
         if len(text) > 50_000:
             return jsonify({"error": "That list is too large."}), 400
 
         try:
-            return jsonify(service.lookup_text(text))
+            return jsonify(service.lookup_text(text, retailer))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        except safeway.SafewayError as exc:
+        except (safeway.SafewayError, costco.CostcoError) as exc:
             return jsonify({"error": str(exc)}), 502
         except Exception:  # pragma: no cover - defensive
             app.logger.exception("Lookup failed")
@@ -59,6 +72,7 @@ def create_app() -> Flask:
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             payload = {}
+        retailer = payload.get("retailer")
         ttl_days = payload.get("ttl_days")
         if ttl_days is not None:
             try:
@@ -69,8 +83,10 @@ def create_app() -> Flask:
                 return jsonify({"error": "ttl_days must be between 1 and 3650."}), 400
 
         try:
-            return jsonify(service.refresh_stale(ttl_days))
-        except safeway.SafewayError as exc:
+            return jsonify(service.refresh_stale(ttl_days, retailer))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except (safeway.SafewayError, costco.CostcoError) as exc:
             return jsonify({"error": str(exc)}), 502
         except Exception:  # pragma: no cover - defensive
             app.logger.exception("Cache refresh failed")
@@ -78,9 +94,12 @@ def create_app() -> Flask:
 
     @app.get("/api/cache/stats")
     def cache_stats():
+        retailer = request.args.get("retailer")
         try:
-            return jsonify(service.cache_stats())
-        except safeway.SafewayError as exc:
+            return jsonify(service.cache_stats(retailer))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except (safeway.SafewayError, costco.CostcoError) as exc:
             return jsonify({"error": str(exc)}), 502
         except Exception:  # pragma: no cover - defensive
             app.logger.exception("Could not read cache stats")

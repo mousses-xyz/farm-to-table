@@ -3,8 +3,11 @@ const els = {
   text: document.getElementById("ingredients"),
   sortBtn: document.getElementById("sort-btn"),
   storeLine: document.getElementById("store-line"),
+  retailerSelect: document.getElementById("retailer-select"),
   counter: document.getElementById("counter"),
   status: document.getElementById("status"),
+  resultFilters: document.getElementById("result-filters"),
+  inStoreOnly: document.getElementById("in-store-only"),
   results: document.getElementById("results"),
   summary: document.getElementById("summary"),
   groups: document.getElementById("groups"),
@@ -47,6 +50,8 @@ const DRAFT_KEY = "farm-to-table-draft-v2";
 const OLD_DRAFT_KEY = "farm-to-table-draft";
 const ITEMS_KEY = "farm-to-table-items-v2";
 const TAB_KEY = "farm-to-table-tab-v1";
+const RETAILER_KEY = "farm-to-table-retailer-v1";
+const IN_STORE_KEY = "farm-to-table-in-store-only-v1";
 const MAX_QUANTITY = 99;
 
 const state = {
@@ -60,6 +65,9 @@ const state = {
   recipesLoaded: false,
   recipeEditingId: null,
   recipeBusy: false,
+  retailer: "safeway",
+  retailers: [],
+  inStoreOnly: false,
 };
 
 // Direct port of Text2Shop's parser so pasted text behaves identically here.
@@ -115,6 +123,28 @@ function itemQuantity(item) {
 
 function plural(count, singular, pluralForm = `${singular}s`) {
   return count === 1 ? singular : pluralForm;
+}
+
+function retailerLabel(retailerId = state.retailer) {
+  const found = state.retailers.find((retailer) => retailer.id === retailerId);
+  return found ? found.name : retailerId === "costco" ? "Costco" : "Safeway";
+}
+
+function visibleItems() {
+  if (state.retailer !== "costco" || !state.inStoreOnly) {
+    return state.items;
+  }
+  return state.items.filter((item) => !item.online_only);
+}
+
+function updateRetailerUI() {
+  const isCostco = state.retailer === "costco";
+  if (els.resultFilters) {
+    els.resultFilters.hidden = !isCostco || state.items.length === 0;
+  }
+  if (els.inStoreOnly) {
+    els.inStoreOnly.checked = state.inStoreOnly;
+  }
 }
 
 function text(tag, className, value) {
@@ -219,6 +249,14 @@ function loadPersisted() {
   }
   els.text.value = draft;
 
+  try {
+    const savedRetailer = localStorage.getItem(RETAILER_KEY);
+    if (savedRetailer) state.retailer = savedRetailer;
+    state.inStoreOnly = localStorage.getItem(IN_STORE_KEY) === "1";
+  } catch {
+    // Keep defaults when storage is unavailable.
+  }
+
   let stored = null;
   try {
     stored = JSON.parse(localStorage.getItem(ITEMS_KEY) || "null");
@@ -255,8 +293,11 @@ function updateInputVisibility() {
 
 function updateSortLabel() {
   if (state.busy) return;
+  const grouping = state.retailer === "costco" ? "department" : "aisle";
   els.sortBtn.textContent =
-    state.adding && state.items.length > 0 ? "Add to list" : "Sort by aisle";
+    state.adding && state.items.length > 0
+      ? "Add to list"
+      : `Sort by ${grouping}`;
 }
 
 function updateHint() {
@@ -338,6 +379,9 @@ function renderSummary() {
   if (notFound) parts.push(`${notFound} not found`);
   if (errors) parts.push(`${errors} failed`);
   if (checked) parts.push(`${checked} checked`);
+  if (state.retailer === "costco" && state.inStoreOnly) {
+    parts.push("in-store only");
+  }
   if (totalPrice > 0) parts.push(`est. $${totalPrice.toFixed(2)}`);
 
   els.summary.textContent = parts.join(" · ");
@@ -421,7 +465,9 @@ function openCompare(item) {
     : String(item.pid);
 
   els.compareTitle.textContent = `Compare ${item.ingredient}`;
-  els.compareSubtitle.textContent = `${alternatives.length} Safeway search ${plural(
+  els.compareSubtitle.textContent = `${alternatives.length} ${retailerLabel(
+    item.retailer || state.retailer
+  )} ${plural(
     alternatives.length,
     "result"
   )} · sorted by price per unit, lowest first · use “Use this” to swap the product`;
@@ -487,6 +533,15 @@ function openCompare(item) {
     const badges = text("div", "compare-badges");
     if (selected) badges.append(chip("Selected", "good"));
     if (index === lowestIndex) badges.append(chip("Lowest unit price", "good"));
+    if (option.online_only) {
+      badges.append(chip("Online only", "warn"));
+    } else if (option.warehouse_only) {
+      badges.append(chip("Warehouse only", "good"));
+    } else if (option.in_store) {
+      badges.append(
+        chip(option.channel === "both" ? "In warehouse + online" : "In warehouse", "good")
+      );
+    }
     if (badges.childElementCount > 0) details.append(badges);
     productMain.append(details);
     productCell.append(productMain);
@@ -505,7 +560,11 @@ function openCompare(item) {
     );
 
     const locations = [];
-    for (const value of [option.aisle, option.department]) {
+    for (const value of [
+      option.aisle,
+      option.department,
+      option.aisle_name,
+    ]) {
       if (
         value &&
         !locations.some(
@@ -577,6 +636,14 @@ function selectAlternative(item, option) {
     price_per_unit_display: option.price_per_unit_display,
     in_stock: option.in_stock,
     image_url: option.image_url,
+    retailer: option.retailer || item.retailer || state.retailer,
+    in_store: option.in_store,
+    online_only: option.online_only,
+    warehouse_only: option.warehouse_only,
+    channel: option.channel,
+    product_url: option.product_url,
+    category: option.category,
+    note: option.note,
   });
 
   persistItems();
@@ -684,11 +751,29 @@ function renderItem(item) {
     if (item.price_per_unit_display) {
       meta.append(chip(item.price_per_unit_display, "unit-price"));
     }
+    if (item.online_only) {
+      meta.append(chip("Online only", "warn"));
+    } else if (item.warehouse_only) {
+      meta.append(chip("Warehouse only", "good"));
+    } else if (item.in_store) {
+      meta.append(
+        chip(item.channel === "both" ? "In warehouse + online" : "In warehouse", "good")
+      );
+    }
     if (item.in_stock === true) meta.append(chip("In stock", "good"));
     if (item.in_stock === false) meta.append(chip("Out of stock", "bad"));
     if (item.department) meta.append(chip(item.department));
-    if (item.aisle_name) meta.append(chip(item.aisle_name));
-    if (item.shelf_name) meta.append(chip(item.shelf_name));
+    if (item.aisle_name && item.aisle_name !== item.department) {
+      meta.append(chip(item.aisle_name));
+    }
+    if (
+      item.shelf_name &&
+      item.shelf_name !== item.aisle_name &&
+      item.shelf_name !== item.department
+    ) {
+      meta.append(chip(item.shelf_name));
+    }
+    if (item.note) meta.append(chip(item.note, "warn"));
   } else if (item.status === "not_found") {
     content.append(
       text("span", "item-product", "No matching product found at this store.")
@@ -783,7 +868,9 @@ function renderItem(item) {
     : [];
   if (item.status === "found" && alternatives.length > 1) {
     const compare = button("compare-btn", `Compare ${alternatives.length}`);
-    compare.title = `Compare ${alternatives.length} options from Safeway`;
+    compare.title = `Compare ${alternatives.length} options from ${retailerLabel(
+      item.retailer || state.retailer
+    )}`;
     compare.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -800,6 +887,7 @@ function renderItem(item) {
 }
 
 function renderResults() {
+  updateRetailerUI();
   if (state.items.length === 0) {
     els.results.hidden = true;
     els.groups.replaceChildren();
@@ -812,8 +900,23 @@ function renderResults() {
   els.results.hidden = false;
   els.groups.replaceChildren();
 
+  const items = visibleItems();
+  if (items.length === 0) {
+    els.groups.append(
+      text(
+        "p",
+        "empty-filter",
+        "No in-store items match this list. Turn off “In-store only” to see online-only products."
+      )
+    );
+    renderSummary();
+    updateCounter();
+    updateActions();
+    return;
+  }
+
   const groups = new Map();
-  for (const item of state.items) {
+  for (const item of items) {
     const location = item.aisle || item.department || "Unknown";
     if (!groups.has(location)) groups.set(location, []);
     groups.get(location).push(item);
@@ -895,12 +998,69 @@ async function api(path, options = {}) {
 
 async function loadStore() {
   try {
-    const data = await api("/api/store");
+    const data = await api(
+      `/api/store?retailer=${encodeURIComponent(state.retailer)}`
+    );
     els.storeLine.textContent = data.store.label;
-    els.storeLine.title = data.store.url;
+    els.storeLine.title = data.store.note || data.store.url;
   } catch (error) {
     els.storeLine.textContent = "Store unavailable — check .env";
     els.storeLine.title = error.message;
+  }
+}
+
+function paintRetailerSelect() {
+  if (!els.retailerSelect) return;
+  els.retailerSelect.replaceChildren();
+  const configured = state.retailers.filter((retailer) => retailer.configured);
+  const list = configured.length ? configured : state.retailers;
+  for (const retailer of list) {
+    const option = document.createElement("option");
+    option.value = retailer.id;
+    option.textContent = retailer.configured
+      ? retailer.name
+      : `${retailer.name} (not configured)`;
+    option.disabled = !retailer.configured;
+    els.retailerSelect.append(option);
+  }
+  if (!list.some((retailer) => retailer.id === state.retailer)) {
+    state.retailer = list[0] ? list[0].id : "safeway";
+  }
+  els.retailerSelect.value = state.retailer;
+  updateRetailerUI();
+}
+
+async function loadRetailers() {
+  try {
+    const data = await api("/api/retailers");
+    state.retailers = Array.isArray(data.retailers) ? data.retailers : [];
+    paintRetailerSelect();
+  } catch (error) {
+    state.retailers = [
+      { id: "safeway", name: "Safeway", configured: true },
+    ];
+    paintRetailerSelect();
+    showStatus("warning", `Could not load retailers: ${error.message}`);
+  }
+}
+
+async function changeRetailer(retailerId) {
+  if (state.busy || retailerId === state.retailer) return;
+  state.retailer = retailerId;
+  state.inStoreOnly = false;
+  try {
+    localStorage.setItem(RETAILER_KEY, state.retailer);
+    localStorage.setItem(IN_STORE_KEY, "0");
+  } catch {
+    // Ignore storage failures.
+  }
+  updateRetailerUI();
+  updateSortLabel();
+  await loadStore();
+  if (state.items.length > 0) {
+    els.text.value = itemsText();
+    state.adding = false;
+    await handleSubmit();
   }
 }
 
@@ -929,13 +1089,13 @@ async function handleSubmit() {
       : `Looking up ${parsed.length} ${plural(
           parsed.length,
           "ingredient"
-        )} at the store…`
+        )} at ${retailerLabel()}…`
   );
 
   try {
     const data = await api("/api/lookup", {
       method: "POST",
-      body: JSON.stringify({ text: combined }),
+      body: JSON.stringify({ text: combined, retailer: state.retailer }),
     });
 
     state.items = preserveItemState(data.items);
@@ -950,16 +1110,17 @@ async function handleSubmit() {
 
     const summary = data.summary;
     const kind = summary.errors > 0 ? "warning" : "success";
+    const grouping = state.retailer === "costco" ? "department" : "aisle";
     let message = appending
       ? `Added ${parsed.length} ${plural(
           parsed.length,
           "ingredient"
-        )}. ${summary.total} total, sorted by aisle.`
+        )}. ${summary.total} total, sorted by ${grouping}.`
       : `Sorted ${summary.total} ${plural(
           summary.total,
           "ingredient"
-        )} by aisle.`;
-    message += " Fetched live from Safeway.";
+        )} by ${grouping}.`;
+    message += ` Fetched live from ${retailerLabel()}.`;
     if (summary.errors > 0) {
       message += ` ${summary.errors} ${plural(
         summary.errors,
@@ -1306,6 +1467,22 @@ function init() {
   });
 
   els.sortBtn.addEventListener("click", handleSubmit);
+  if (els.retailerSelect) {
+    els.retailerSelect.addEventListener("change", (event) =>
+      changeRetailer(event.target.value)
+    );
+  }
+  if (els.inStoreOnly) {
+    els.inStoreOnly.addEventListener("change", (event) => {
+      state.inStoreOnly = event.target.checked;
+      try {
+        localStorage.setItem(IN_STORE_KEY, state.inStoreOnly ? "1" : "0");
+      } catch {
+        // Ignore storage failures.
+      }
+      renderResults();
+    });
+  }
   els.saveRecipeBtn.addEventListener("click", saveCurrentAsRecipe);
   els.addMoreBtn.addEventListener("click", startAddMore);
   els.clearCheckedBtn.addEventListener("click", () =>
@@ -1366,7 +1543,11 @@ function init() {
   updateCounter();
   updateActions();
   renderResults();
-  loadStore();
+  loadRetailers().then(() => {
+    updateSortLabel();
+    updateRetailerUI();
+    loadStore();
+  });
 
   let savedTab = "shopping";
   try {

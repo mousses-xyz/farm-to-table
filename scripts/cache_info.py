@@ -16,12 +16,21 @@ from app import service  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--retailer",
+        default="safeway",
+        help="Retailer to inspect: safeway (default) or costco.",
+    )
     parser.add_argument("--json", action="store_true", help="Print raw JSON.")
     args = parser.parse_args()
 
     try:
-        data = service.cache_stats()
-    except service.safeway.SafewayError as exc:
+        data = service.cache_stats(args.retailer)
+    except (
+        ValueError,
+        service.safeway.SafewayError,
+        service.costco.CostcoError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -36,6 +45,9 @@ def main() -> int:
     print(f"Older than {data['ttl_days']}d: {data['stale']}")
     print(f"Oldest entry:  {data['oldest_cached_at'] or '—'}")
     print(f"Newest entry:  {data['newest_cached_at'] or '—'}")
+    if "catalog_products" in data:
+        print(f"Online index:  {data['catalog_products']} products")
+        print(f"Indexed at:    {data['catalog_indexed_at'] or '—'}")
     return 0
 
 

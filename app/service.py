@@ -7,16 +7,50 @@ import time
 from datetime import timedelta
 from typing import Any
 
-from . import config, db, parse, safeway
+from . import config, costco, db, parse, safeway
 from . import size as size_math
 from .sorting import sort_items
 from .timeutil import iso, utcnow
 
 MAX_ITEMS = 250
 
+RETAILERS = {
+    "safeway": safeway,
+    "costco": costco,
+}
 
-def cache_key(store_id: str, ingredient: str) -> str:
-    return f"{store_id}:{parse.ingredient_key(ingredient)}"
+
+def resolve_retailer(retailer: str | None = None):
+    key = (retailer or "safeway").strip().casefold()
+    provider = RETAILERS.get(key)
+    if provider is None:
+        raise ValueError(
+            f"Unknown retailer '{retailer}'. Choose one of: "
+            + ", ".join(sorted(RETAILERS))
+        )
+    return key, provider
+
+
+def list_retailers() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "safeway",
+            "name": "Safeway",
+            "configured": bool(config.SAFEWAY_STORE_URL),
+        },
+        {
+            "id": "costco",
+            "name": "Costco",
+            "configured": bool(config.COSTCO_ZIP or config.COSTCO_WAREHOUSE_ID),
+        },
+    ]
+
+
+def cache_key(store_id: str, ingredient: str, retailer: str = "safeway") -> str:
+    base = f"{store_id}:{parse.ingredient_key(ingredient)}"
+    if (retailer or "safeway").casefold() == "safeway":
+        return base
+    return f"{retailer.casefold()}:{base}"
 
 
 def _alternatives(value: Any) -> list[dict[str, Any]]:
@@ -87,26 +121,40 @@ def _row_to_result(row: dict[str, Any], now) -> dict[str, Any]:
         "age_days": age_days,
         "stale": stale,
         "source": "cache",
+        "retailer": row.get("retailer") or "safeway",
+        "in_store": row.get("in_store"),
+        "online_only": row.get("online_only"),
+        "warehouse_only": row.get("warehouse_only"),
+        "channel": row.get("channel"),
+        "product_url": row.get("product_url"),
+        "category": row.get("category"),
     }
+    if row.get("note"):
+        result["note"] = row.get("note")
     return result
 
 
-def _live_row(ingredient: str, store: dict[str, Any]) -> dict[str, Any]:
-    query = safeway.build_query(ingredient)
-    response = safeway.search_products(query, store["store_id"])
-    docs = response.get("docs") or []
-    doc = safeway.choose_best(docs, ingredient)
-    alternatives = safeway.build_alternatives(docs)
-    now = utcnow()
-
-    if doc is None:
-        row = safeway.not_found_row(ingredient, query, store, now)
+def _live_row(
+    ingredient: str, store: dict[str, Any], retailer: str = "safeway"
+) -> dict[str, Any]:
+    if retailer == "costco":
+        row = costco.lookup(ingredient, store)
     else:
-        row = safeway.to_row(
-            doc, ingredient, query, store, now, alternatives=alternatives
-        )
+        query = safeway.build_query(ingredient)
+        response = safeway.search_products(query, store["store_id"])
+        docs = response.get("docs") or []
+        doc = safeway.choose_best(docs, ingredient)
+        alternatives = safeway.build_alternatives(docs)
+        now = utcnow()
 
-    row["cache_key"] = cache_key(store["store_id"], ingredient)
+        if doc is None:
+            row = safeway.not_found_row(ingredient, query, store, now)
+        else:
+            row = safeway.to_row(
+                doc, ingredient, query, store, now, alternatives=alternatives
+            )
+
+    row["cache_key"] = cache_key(store["store_id"], ingredient, retailer)
     return row
 
 
@@ -136,6 +184,13 @@ def _error_result(ingredient: str, message: str) -> dict[str, Any]:
         "age_days": None,
         "stale": False,
         "source": "error",
+        "retailer": None,
+        "in_store": None,
+        "online_only": None,
+        "warehouse_only": None,
+        "channel": None,
+        "product_url": None,
+        "category": None,
     }
 
 
@@ -153,41 +208,50 @@ def _summarize(items: list[dict[str, Any]], now, *, cache_hits: int, live_fetche
     }
 
 
-def lookup_text(text: str) -> dict[str, Any]:
+def lookup_text(text: str, retailer: str | None = None) -> dict[str, Any]:
     """Fetch every ingredient live, then record the latest snapshot in DuckDB.
 
     The database is an audit/recency record, not a read-through cache: cached
     product rows are never used to answer a lookup. Each successful fetch
     replaces the row and bumps its `cached_at` timestamp.
     """
+    retailer_key, provider = resolve_retailer(retailer)
     ingredients = parse.parse_text(text)
     if not ingredients:
         return {
             "items": [],
             "summary": _summarize([], utcnow(), cache_hits=0, live_fetches=0),
+            "retailer": retailer_key,
         }
     if len(ingredients) > MAX_ITEMS:
         raise ValueError(f"Too many ingredients ({len(ingredients)}). The limit is {MAX_ITEMS}.")
 
-    store = safeway.resolve_store()
+    store = provider.resolve_store()
 
     now = utcnow()
     results: list[dict[str, Any]] = []
     live_fetches = 0
 
+    delay = (
+        config.COSTCO_REQUEST_DELAY_SECONDS
+        if retailer_key == "costco"
+        else config.REQUEST_DELAY_SECONDS
+    )
     for index, ingredient in enumerate(ingredients):
-        if index and config.REQUEST_DELAY_SECONDS:
-            time.sleep(config.REQUEST_DELAY_SECONDS)
+        if index and delay:
+            time.sleep(delay)
 
         try:
-            row = _live_row(ingredient, store)
+            row = _live_row(ingredient, store, retailer_key)
             db.upsert(row)
             result = _row_to_result(row, now)
             result["source"] = "live"
             live_fetches += 1
             results.append(result)
-        except safeway.SafewayError as exc:
-            results.append(_error_result(ingredient, str(exc)))
+        except (safeway.SafewayError, costco.CostcoError) as exc:
+            error = _error_result(ingredient, str(exc))
+            error["retailer"] = retailer_key
+            results.append(error)
 
     results = sort_items(results)
     return {
@@ -196,37 +260,46 @@ def lookup_text(text: str) -> dict[str, Any]:
             results, now, cache_hits=0, live_fetches=live_fetches
         ),
         "store": store,
+        "retailer": retailer_key,
     }
 
 
-def refresh_stale(ttl_days: int | None = None) -> dict[str, Any]:
-    """Refresh every cached row older than the TTL by querying Safeway live."""
+def refresh_stale(
+    ttl_days: int | None = None, retailer: str | None = None
+) -> dict[str, Any]:
+    """Refresh every cached row older than the TTL by querying live."""
+    retailer_key, provider = resolve_retailer(retailer)
     ttl = ttl_days if ttl_days is not None else config.CACHE_TTL_DAYS
-    store = safeway.resolve_store()
-    rows = db.stale_rows(store["store_id"], ttl)
+    store = provider.resolve_store()
+    rows = db.stale_rows(store["store_id"], ttl, retailer_key)
 
     refreshed: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     now = utcnow()
 
+    delay = (
+        config.COSTCO_REQUEST_DELAY_SECONDS
+        if retailer_key == "costco"
+        else config.REQUEST_DELAY_SECONDS
+    )
     for index, old_row in enumerate(rows):
-        if index and config.REQUEST_DELAY_SECONDS:
-            time.sleep(config.REQUEST_DELAY_SECONDS)
+        if index and delay:
+            time.sleep(delay)
 
         ingredient = old_row["ingredient"]
         try:
-            new_row = _live_row(ingredient, store)
+            new_row = _live_row(ingredient, store, retailer_key)
             # Reuse the original key in case formatting changed.
             new_row["cache_key"] = old_row["cache_key"]
             db.upsert(new_row)
             result = _row_to_result(new_row, now)
             result["source"] = "live"
             refreshed.append(result)
-        except safeway.SafewayError as exc:
+        except (safeway.SafewayError, costco.CostcoError) as exc:
             errors.append({"ingredient": ingredient, "error": str(exc)})
 
     refreshed = sort_items(refreshed)
-    current_stats = db.stats(store["store_id"], ttl)
+    current_stats = db.stats(store["store_id"], ttl, retailer_key)
 
     return {
         "checked": len(rows),
@@ -236,6 +309,7 @@ def refresh_stale(ttl_days: int | None = None) -> dict[str, Any]:
         "items": refreshed,
         "errors": errors,
         "store": store,
+        "retailer": retailer_key,
         "stats": {
             "total": current_stats["total"],
             "stale": current_stats["stale"],
@@ -246,11 +320,15 @@ def refresh_stale(ttl_days: int | None = None) -> dict[str, Any]:
     }
 
 
-def cache_stats() -> dict[str, Any]:
-    store = safeway.resolve_store()
-    current = db.stats(store["store_id"], config.CACHE_TTL_DAYS)
-    return {
+def cache_stats(retailer: str | None = None) -> dict[str, Any]:
+    retailer_key, provider = resolve_retailer(retailer)
+    store = provider.resolve_store()
+    current = db.stats(
+        store["store_id"], config.CACHE_TTL_DAYS, retailer_key
+    )
+    result = {
         "store": store,
+        "retailer": retailer_key,
         "ttl_days": config.CACHE_TTL_DAYS,
         "total": current["total"],
         "stale": current["stale"],
@@ -258,3 +336,8 @@ def cache_stats() -> dict[str, Any]:
         "newest_cached_at": iso(current["newest_cached_at"]),
         "db_path": str(config.DB_PATH),
     }
+    if retailer_key == "costco":
+        catalog = db.costco_catalog_stats()
+        result["catalog_products"] = catalog["count"]
+        result["catalog_indexed_at"] = iso(catalog["indexed_at"])
+    return result

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search Safeway for a pasted ingredient list and print it in aisle order."""
+"""Search a retailer for a pasted ingredient list and print it in aisle order."""
 
 from __future__ import annotations
 
@@ -50,9 +50,14 @@ def _print_human(data: dict) -> None:
                 else ""
             )
             stock = "" if item.get("in_stock") is not False else " (out of stock)"
+            channel = ""
+            if item.get("online_only"):
+                channel = " (online only)"
+            elif item.get("in_store"):
+                channel = " (in warehouse)"
             print(
                 f"  {ingredient:<26} {item.get('product_name')}"
-                f"{size}{price}{unit_price}{stock}"
+                f"{size}{price}{unit_price}{stock}{channel}"
             )
         elif item["status"] == "not_found":
             print(f"  {ingredient:<26} (no matching product)")
@@ -76,6 +81,11 @@ def main() -> int:
         help="Ingredient text, e.g. 'milk, eggs, bread' or a quoted multi-line list.",
     )
     parser.add_argument("--file", help="Read ingredients from a file ('-' for stdin).")
+    parser.add_argument(
+        "--retailer",
+        default="safeway",
+        help="Retailer to use: safeway (default) or costco.",
+    )
     parser.add_argument("--json", action="store_true", help="Print raw JSON.")
     args = parser.parse_args()
 
@@ -84,8 +94,12 @@ def main() -> int:
         parser.error("provide ingredient text or --file")
 
     try:
-        data = service.lookup_text(text)
-    except (ValueError, service.safeway.SafewayError) as exc:
+        data = service.lookup_text(text, args.retailer)
+    except (
+        ValueError,
+        service.safeway.SafewayError,
+        service.costco.CostcoError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

@@ -17,6 +17,10 @@
         </div>
       </div>
       <div class="header-actions">
+        <label class="retailer-picker">
+          <span class="sr-only">Retailer</span>
+          <select id="retailer-select" aria-label="Retailer"></select>
+        </label>
         <span id="counter" class="counter" hidden>0/0</span>
       </div>
     </header>
@@ -98,6 +102,12 @@ or:
 
         <section id="results" class="results" hidden>
           <div id="summary" class="summary"></div>
+          <div id="result-filters" class="result-filters" hidden>
+            <label class="filter-toggle">
+              <input type="checkbox" id="in-store-only" />
+              In-store only
+            </label>
+          </div>
           <div id="groups" class="groups"></div>
 
           <div id="list-actions" class="list-actions" hidden>

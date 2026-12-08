@@ -422,6 +422,7 @@ def product_option(doc: dict[str, Any]) -> dict[str, Any]:
         ),
         "in_stock": str(doc.get("inventoryAvailable")) == "1",
         "image_url": doc.get("imageUrl"),
+        "retailer": "safeway",
     }
 
 
@@ -491,6 +492,7 @@ def to_row(
         "store_id": str(store["store_id"]),
         "store_url": store.get("url"),
         "cached_at": cached_at,
+        "retailer": "safeway",
     }
 
 
@@ -523,4 +525,5 @@ def not_found_row(
         "store_id": str(store["store_id"]),
         "store_url": store.get("url"),
         "cached_at": cached_at,
+        "retailer": "safeway",
     }

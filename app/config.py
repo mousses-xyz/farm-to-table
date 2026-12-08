@@ -53,6 +53,13 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().casefold() not in {"0", "false", "no", "off", ""}
+
+
 DATA_DIR = Path(os.environ.get("FARM_TO_TABLE_DATA_DIR", PROJECT_ROOT / "data"))
 DB_PATH = Path(os.environ.get("FARM_TO_TABLE_DB_PATH", DATA_DIR / "cache.duckdb"))
 WEB_DIR = PROJECT_ROOT / "web"
@@ -76,13 +83,35 @@ CACHE_TTL_DAYS = max(1, _env_int("CACHE_TTL_DAYS", 30))
 SEARCH_ROWS = max(1, _env_int("SAFEWAY_SEARCH_ROWS", 8))
 REQUEST_DELAY_SECONDS = max(0.0, _env_float("SAFEWAY_REQUEST_DELAY_SECONDS", 0.2))
 
+# Costco support. SAFEWAY-style store URL is not used; a ZIP resolves the
+# nearest warehouse. Keep these values in the gitignored .env.
+COSTCO_ZIP = _env_str("COSTCO_ZIP", "")
+COSTCO_WAREHOUSE_ID = os.environ.get("COSTCO_WAREHOUSE_ID", "").strip() or None
+COSTCO_SAME_DAY = _env_bool("COSTCO_SAME_DAY", True)
+COSTCO_ONLINE = _env_bool("COSTCO_ONLINE", True)
+COSTCO_SEARCH_ROWS = max(1, _env_int("COSTCO_SEARCH_ROWS", 12))
+COSTCO_ONLINE_CANDIDATES = max(1, _env_int("COSTCO_ONLINE_CANDIDATES", 12))
+COSTCO_INDEX_TTL_DAYS = max(1, _env_int("COSTCO_INDEX_TTL_DAYS", 7))
+COSTCO_REQUEST_DELAY_SECONDS = max(
+    0.0, _env_float("COSTCO_REQUEST_DELAY_SECONDS", 0.25)
+)
+COSTCO_USER_AGENT = _env_str(
+    "COSTCO_USER_AGENT",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+)
+
 # Perimeter departments are visited before the numbered centre aisles by
-# default. Override with a comma-separated LOCATION_ORDER env var.
+# default. Override with a comma-separated LOCATION_ORDER env var. The Costco
+# entries at the end are only used when the selected retailer is Costco.
 LOCATION_ORDER = [
     part.strip()
     for part in _env_str(
         "LOCATION_ORDER",
-        "Produce,Bakery,Deli,Meat & Seafood,Seafood,Floral,Pharmacy",
+        "Produce,Bakery,Deli,Meat & Seafood,Seafood,Floral,Pharmacy,"
+        "Dairy & Eggs,Bakery & Desserts,Deli & Prepared Foods,"
+        "Frozen Foods,Pantry & Dry Goods,Paper & Cleaning,"
+        "Health & Personal Care,Pets,Home & Kitchen",
     ).split(",")
     if part.strip()
 ]

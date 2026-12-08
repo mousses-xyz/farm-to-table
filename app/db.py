@@ -58,7 +58,25 @@ _MIGRATIONS = [
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit DOUBLE",
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS price_per_unit_label VARCHAR",
     "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS alternatives VARCHAR",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS retailer VARCHAR",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS in_store BOOLEAN",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS online_only BOOLEAN",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS warehouse_only BOOLEAN",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS channel VARCHAR",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS product_url VARCHAR",
+    "ALTER TABLE ingredient_cache ADD COLUMN IF NOT EXISTS category VARCHAR",
 ]
+
+_COSTCO_CATALOG_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS costco_catalog (
+    catalog_id VARCHAR PRIMARY KEY,
+    slug VARCHAR,
+    name VARCHAR NOT NULL,
+    product_url VARCHAR NOT NULL,
+    lastmod VARCHAR,
+    indexed_at TIMESTAMP NOT NULL
+)
+"""
 
 _RECIPES_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS recipes (
@@ -102,6 +120,13 @@ COLUMNS = [
     "store_id",
     "store_url",
     "cached_at",
+    "retailer",
+    "in_store",
+    "online_only",
+    "warehouse_only",
+    "channel",
+    "product_url",
+    "category",
 ]
 
 
@@ -115,6 +140,7 @@ def _connection() -> Iterator[duckdb.DuckDBPyConnection]:
         for statement in _MIGRATIONS:
             con.execute(statement)
         con.execute(_RECIPES_TABLE_SQL)
+        con.execute(_COSTCO_CATALOG_TABLE_SQL)
         yield con
     finally:
         con.close()
@@ -166,35 +192,43 @@ def upsert(row: dict[str, Any]) -> None:
         con.execute(sql, values)
 
 
-def stale_rows(store_id: str, ttl_days: int) -> list[dict[str, Any]]:
+def stale_rows(
+    store_id: str, ttl_days: int, retailer: str | None = None
+) -> list[dict[str, Any]]:
     cutoff = utcnow() - timedelta(days=ttl_days)
+    sql = """
+        SELECT * FROM ingredient_cache
+        WHERE store_id = ? AND cached_at < ?
+    """
+    params: list[Any] = [store_id, cutoff]
+    if retailer:
+        sql += " AND (retailer = ? OR (? = 'safeway' AND retailer IS NULL))"
+        params.extend([retailer, retailer])
+    sql += " ORDER BY cached_at ASC, ingredient ASC"
     with _LOCK, _connection() as con:
-        cursor = con.execute(
-            """
-            SELECT * FROM ingredient_cache
-            WHERE store_id = ? AND cached_at < ?
-            ORDER BY cached_at ASC, ingredient ASC
-            """,
-            [store_id, cutoff],
-        )
+        cursor = con.execute(sql, params)
         return _fetch_dicts(cursor)
 
 
-def stats(store_id: str, ttl_days: int) -> dict[str, Any]:
+def stats(
+    store_id: str, ttl_days: int, retailer: str | None = None
+) -> dict[str, Any]:
     cutoff = utcnow() - timedelta(days=ttl_days)
+    sql = """
+        SELECT
+            count(*),
+            coalesce(sum(CASE WHEN cached_at < ? THEN 1 ELSE 0 END), 0),
+            min(cached_at),
+            max(cached_at)
+        FROM ingredient_cache
+        WHERE store_id = ?
+    """
+    params: list[Any] = [cutoff, store_id]
+    if retailer:
+        sql += " AND (retailer = ? OR (? = 'safeway' AND retailer IS NULL))"
+        params.extend([retailer, retailer])
     with _LOCK, _connection() as con:
-        total, stale, oldest, newest = con.execute(
-            """
-            SELECT
-                count(*),
-                coalesce(sum(CASE WHEN cached_at < ? THEN 1 ELSE 0 END), 0),
-                min(cached_at),
-                max(cached_at)
-            FROM ingredient_cache
-            WHERE store_id = ?
-            """,
-            [cutoff, store_id],
-        ).fetchone()
+        total, stale, oldest, newest = con.execute(sql, params).fetchone()
 
     return {
         "total": int(total or 0),
@@ -279,3 +313,53 @@ def delete_recipe(recipe_id: str) -> bool:
             return False
         con.execute("DELETE FROM recipes WHERE recipe_id = ?", [recipe_id])
         return True
+
+
+def replace_costco_catalog(rows: list[dict[str, Any]]) -> None:
+    """Replace the local Costco.com product-name index."""
+    if not rows:
+        return
+
+    indexed_at = utcnow()
+    values = [
+        (
+            str(row.get("catalog_id")),
+            row.get("slug"),
+            row.get("name"),
+            row.get("product_url"),
+            row.get("lastmod"),
+            indexed_at,
+        )
+        for row in rows
+        if row.get("catalog_id") and row.get("name") and row.get("product_url")
+    ]
+    if not values:
+        return
+
+    with _LOCK, _connection() as con:
+        con.execute("DELETE FROM costco_catalog")
+        con.executemany(
+            """
+            INSERT INTO costco_catalog
+                (catalog_id, slug, name, product_url, lastmod, indexed_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            values,
+        )
+
+
+def costco_catalog() -> list[dict[str, Any]]:
+    with _LOCK, _connection() as con:
+        cursor = con.execute(
+            "SELECT catalog_id, slug, name, product_url, lastmod, indexed_at "
+            "FROM costco_catalog ORDER BY catalog_id"
+        )
+        return _fetch_dicts(cursor)
+
+
+def costco_catalog_stats() -> dict[str, Any]:
+    with _LOCK, _connection() as con:
+        total, indexed_at = con.execute(
+            "SELECT count(*), max(indexed_at) FROM costco_catalog"
+        ).fetchone()
+    return {"count": int(total or 0), "indexed_at": indexed_at}

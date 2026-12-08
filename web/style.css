@@ -449,6 +449,55 @@ textarea {
   border-color: #cfdec8;
 }
 
+.chip.warn {
+  color: #7a4b12;
+  background: #fff3d6;
+  border-color: #ead39b;
+}
+
+/* Retailer picker + result filters */
+.retailer-picker select {
+  padding: 0.38rem 0.7rem;
+  color: var(--green-dark);
+  background: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.result-filters {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0.2rem 0 0.6rem;
+}
+
+.filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.65rem;
+  color: var(--muted);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filter-toggle input {
+  accent-color: var(--green-dark);
+}
+
+.empty-filter {
+  margin: 1rem 0;
+  color: var(--muted);
+  text-align: center;
+}
+
 /* Header counter + secondary/danger buttons */
 .header-actions {
   display: flex;
