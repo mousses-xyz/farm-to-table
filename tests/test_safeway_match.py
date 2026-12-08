@@ -157,5 +157,23 @@ class SafewayMatchTests(unittest.TestCase):
         self.assertIsNone(row["product_name"])
 
 
+class SafewayStoreConfigTests(unittest.TestCase):
+    def test_resolve_store_requires_store_url(self):
+        from app import config
+
+        old_url = config.SAFEWAY_STORE_URL
+        old_cache = safeway._store_cache
+        try:
+            config.SAFEWAY_STORE_URL = ""
+            safeway._store_cache = None
+            with self.assertRaisesRegex(
+                safeway.SafewayError, "SAFEWAY_STORE_URL is not set"
+            ):
+                safeway.resolve_store()
+        finally:
+            config.SAFEWAY_STORE_URL = old_url
+            safeway._store_cache = old_cache
+
+
 if __name__ == "__main__":
     unittest.main()

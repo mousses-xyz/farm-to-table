@@ -57,10 +57,7 @@ DATA_DIR = Path(os.environ.get("FARM_TO_TABLE_DATA_DIR", PROJECT_ROOT / "data"))
 DB_PATH = Path(os.environ.get("FARM_TO_TABLE_DB_PATH", DATA_DIR / "cache.duckdb"))
 WEB_DIR = PROJECT_ROOT / "web"
 
-SAFEWAY_STORE_URL = _env_str(
-    "SAFEWAY_STORE_URL",
-    "https://local.safeway.com/safeway/xx/your-city/your-store.html",
-)
+SAFEWAY_STORE_URL = _env_str("SAFEWAY_STORE_URL", "")
 SAFEWAY_STORE_ID = os.environ.get("SAFEWAY_STORE_ID", "").strip() or None
 SAFEWAY_BANNER = _env_str("SAFEWAY_BANNER", "safeway")
 SAFEWAY_CHANNEL = _env_str("SAFEWAY_CHANNEL", "pickup")

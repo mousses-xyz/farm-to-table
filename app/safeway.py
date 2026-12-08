@@ -198,6 +198,12 @@ def resolve_store(force: bool = False) -> dict[str, Any]:
         if _store_cache is not None and not force:
             return dict(_store_cache)
 
+        if not config.SAFEWAY_STORE_URL:
+            raise SafewayError(
+                "SAFEWAY_STORE_URL is not set. Add your local Safeway store page "
+                "URL to .env (see .env.example)."
+            )
+
         page = ""
         try:
             page = _get_text(

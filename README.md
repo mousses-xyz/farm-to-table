@@ -183,7 +183,7 @@ LOCATION_ORDER=Bakery,Produce,Deli,Meat & Seafood
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SAFEWAY_STORE_URL` | your store | Local Safeway page used to resolve store id/address |
+| `SAFEWAY_STORE_URL` | required | Local Safeway store page used to resolve store id/address (set in `.env`) |
 | `SAFEWAY_STORE_ID` | resolved from page | Optional fallback store id |
 | `CACHE_TTL_DAYS` | `30` | Snapshot age used by the optional `refresh_cache.py` maintenance script |
 | `LOCATION_ORDER` | `Produce,Bakery,Deli,Meat & Seafood,Seafood,Floral,Pharmacy` | Named department sort order |
