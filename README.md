@@ -66,7 +66,7 @@ just use `.venv/bin/python run.py`. On a fresh clone, copy `.env.example` to
 SAFEWAY_STORE_URL=https://local.safeway.com/safeway/xx/your-city/your-store.html
 ```
 
-The store id (`1234`) and address are resolved from that page automatically.
+The store id and address are resolved from that page automatically.
 See `.env.example` for optional overrides.
 
 ## Recipes
