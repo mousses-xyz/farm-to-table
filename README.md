@@ -95,7 +95,11 @@ thumbnail, name, size, price, unit price, aisle/department, and stock.
 Thumbnails can be clicked for the same full-size preview as the main item
 image. Rows are sorted by unit price ascending; products without a computable
 unit price go last. The matcher's current pick is highlighted as **Selected**.
-The number of candidates follows `SAFEWAY_SEARCH_ROWS` (default `8`); raise it
+To use a different product (for example unsalted instead of salted butter),
+click **Use this** on that row: the list item swaps to that product's name,
+price, size, aisle, and image. The choice is saved in your browser alongside
+the checklist and quantities; the next live sort re-runs the matcher. The
+number of candidates follows `SAFEWAY_SEARCH_ROWS` (default `8`); raise it
 for more brands per comparison.
 
 Because every lookup is live, comparisons always come from the current Safeway

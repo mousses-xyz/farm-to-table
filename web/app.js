@@ -424,7 +424,7 @@ function openCompare(item) {
   els.compareSubtitle.textContent = `${alternatives.length} Safeway search ${plural(
     alternatives.length,
     "result"
-  )} · sorted by price per unit, lowest first`;
+  )} · sorted by price per unit, lowest first · use “Use this” to swap the product`;
   els.compareBody.replaceChildren();
 
   const scroll = text("div", "compare-scroll");
@@ -440,6 +440,7 @@ function openCompare(item) {
     "Unit price",
     "Location",
     "Stock",
+    "Choose",
   ]) {
     headRow.append(text("th", "", label));
   }
@@ -528,6 +529,23 @@ function openCompare(item) {
       )
     );
 
+    const chooseCell = document.createElement("td");
+    chooseCell.className = "compare-choose";
+    if (selected) {
+      const current = button("btn compare-use", "Selected");
+      current.disabled = true;
+      chooseCell.append(current);
+    } else {
+      const useBtn = button("btn compare-use", "Use this");
+      useBtn.setAttribute(
+        "aria-label",
+        `Use ${optionName} for ${item.ingredient}`
+      );
+      useBtn.addEventListener("click", () => selectAlternative(item, option));
+      chooseCell.append(useBtn);
+    }
+    row.append(chooseCell);
+
     body.append(row);
   });
 
@@ -536,6 +554,43 @@ function openCompare(item) {
   els.compareBody.append(scroll);
   els.compareOverlay.hidden = false;
   els.compareClose.focus();
+}
+
+function selectAlternative(item, option) {
+  // Swap the chosen product into the list item. The ingredient, checklist
+  // state, quantity, fetch timestamp, and the full alternative list stay put.
+  Object.assign(item, {
+    status: "found",
+    pid: option.pid,
+    upc: option.upc,
+    product_name: option.product_name,
+    department: option.department,
+    aisle: option.aisle,
+    aisle_name: option.aisle_name,
+    shelf_name: option.shelf_name,
+    price: option.price,
+    size: option.size,
+    size_quantity: option.size_quantity,
+    size_unit: option.size_unit,
+    price_per_unit: option.price_per_unit,
+    price_per_unit_label: option.price_per_unit_label,
+    price_per_unit_display: option.price_per_unit_display,
+    in_stock: option.in_stock,
+    image_url: option.image_url,
+  });
+
+  persistItems();
+  renderResults();
+  updateCounter();
+  updateActions();
+  renderSummary();
+  closeCompare();
+  showStatus(
+    "success",
+    `Now using ${option.product_name || "the selected product"} for ${
+      item.ingredient
+    }.`
+  );
 }
 
 function closeCompare() {
